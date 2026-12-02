@@ -54,7 +54,7 @@ pub const Binding = struct {
         const info = dataInfo(data);
         glad.context.BufferData.?(
             @backingInt(b.target),
-            info.size,
+            @intCast(info.size),
             info.ptr,
             @backingInt(usage),
         );
@@ -72,7 +72,7 @@ pub const Binding = struct {
         glad.context.BufferSubData.?(
             @backingInt(b.target),
             @intCast(offset),
-            info.size,
+            @intCast(info.size),
             info.ptr,
         );
         try errors.getError();
