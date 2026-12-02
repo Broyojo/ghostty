@@ -662,6 +662,16 @@ pub fn add(
         }
     }
 
+    // libghostty on Windows renders with OpenGL (via WGL), so unlike the
+    // macOS lib (Metal) it needs glad. Exes compile glad below.
+    if (step.kind == .lib and target.result.os.tag == .windows) {
+        step.root_module.addIncludePath(b.path("vendor/glad/include/"));
+        step.root_module.addCSourceFile(.{
+            .file = b.path("vendor/glad/src/gl.c"),
+            .flags = &.{},
+        });
+    }
+
     // If we're building an exe then we have additional dependencies.
     if (step.kind != .lib) {
         // We always statically compile glad

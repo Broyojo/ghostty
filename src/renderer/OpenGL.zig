@@ -2,6 +2,7 @@
 pub const OpenGL = @This();
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const gl = @import("opengl");
 const egl = gl.egl;
@@ -13,6 +14,11 @@ const rendererpkg = @import("../renderer.zig");
 const Renderer = rendererpkg.GenericRenderer(OpenGL);
 const Dmabuf = @import("Dmabuf.zig");
 pub const Device = @import("opengl/Device.zig");
+const wgl = @import("opengl/wgl.zig");
+
+/// Windows has no EGL, so there we use WGL contexts instead and always
+/// present frames to the apprt as CPU pixels (no DMABUFs).
+const is_windows = builtin.target.os.tag == .windows;
 
 pub const GraphicsAPI = OpenGL;
 pub const Target = @import("opengl/Target.zig");
@@ -47,13 +53,34 @@ blending: configpkg.Config.AlphaBlending,
 /// The shared render device.
 device: *const Device,
 
-egl_context: *gl.egl.Context,
+egl_context: if (is_windows) void else *gl.egl.Context,
+
+/// The WGL context on Windows (see `is_windows`).
+wgl_context: if (is_windows) wgl.Context else void,
 
 pub fn init(
     alloc: Allocator,
     device: *const Device,
     opts: rendererpkg.Options,
 ) !OpenGL {
+    if (comptime is_windows) {
+        const context: wgl.Context = try .create(MIN_VERSION_MAJOR, MIN_VERSION_MINOR);
+        errdefer context.destroy();
+
+        // Make sure the context works on this thread, then release it
+        // so the render thread can take it.
+        try context.makeCurrent();
+        wgl.Context.releaseCurrent();
+
+        return .{
+            .alloc = alloc,
+            .blending = opts.config.blending,
+            .device = device,
+            .egl_context = {},
+            .wgl_context = context,
+        };
+    }
+
     const display = device.display;
 
     // Bind to OpenGL API explicitly before we create the context,
@@ -86,10 +113,17 @@ pub fn init(
         .blending = opts.config.blending,
         .device = device,
         .egl_context = context,
+        .wgl_context = {},
     };
 }
 
 pub fn deinit(self: *OpenGL) void {
+    if (comptime is_windows) {
+        self.wgl_context.destroy();
+        self.* = undefined;
+        return;
+    }
+
     self.device.display.releaseCurrent();
     self.egl_context.destroy(self.device.display) catch {};
     self.* = undefined;
@@ -200,6 +234,14 @@ fn prepareContext(getProcAddress: anytype) !void {
 /// function pointers so all subsequent GL work on this thread is valid.
 pub fn threadEnter(self: *OpenGL, surface: *apprt.Surface) !void {
     _ = surface;
+    if (comptime is_windows) {
+        try self.wgl_context.makeCurrent();
+        // glad's built-in loader resolves functions through opengl32.dll
+        // and wglGetProcAddress for the current context.
+        try prepareContext(null);
+        return;
+    }
+
     try self.device.display.makeCurrent(null, null, self.egl_context);
     // Load our function pointers for this thread's threadlocal.
     try prepareContext(&gl.egl.getProcAddress);
@@ -209,6 +251,12 @@ pub fn threadEnter(self: *OpenGL, surface: *apprt.Surface) !void {
 /// thread; unbinds the context from this thread so it can be destroyed on
 /// the main thread.
 pub fn threadExit(self: *OpenGL) void {
+    if (comptime is_windows) {
+        wgl.Context.releaseCurrent();
+        gl.glad.unload();
+        return;
+    }
+
     self.device.display.releaseCurrent();
     gl.glad.unload();
 }
@@ -281,7 +329,7 @@ pub fn present(
 ) !ExportedFrame {
     // We only export DMABUFs when the apprt can present them.
     // Otherwise, use CPU buffers.
-    if (presentation_health == .healthy) {
+    if (comptime !is_windows and presentation_health == .healthy) {
         if (target.exportDmabuf(self.device.display, self.egl_context)) |dmabuf| {
             return .{ .dmabuf = dmabuf };
         } else |err| {
@@ -302,7 +350,7 @@ pub fn present(
 
 /// A finished frame exported for presentation by the apprt.
 pub const ExportedFrame = union(enum) {
-    dmabuf: Dmabuf,
+    dmabuf: if (is_windows) void else Dmabuf,
     memory: Memory,
 
     /// RGBA8 pixel data with premultiplied alpha, tightly packed
@@ -320,7 +368,7 @@ pub const ExportedFrame = union(enum) {
 
     pub fn deinit(self: ExportedFrame) void {
         switch (self) {
-            .dmabuf => |v| v.deinit(),
+            .dmabuf => |v| if (comptime !is_windows) v.deinit(),
             .memory => |v| v.deinit(),
         }
     }

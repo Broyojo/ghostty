@@ -9,6 +9,7 @@
 const Device = @This();
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const gl = @import("opengl");
 const egl = gl.egl;
@@ -23,20 +24,29 @@ pub const Options = struct {
     display: ?*egl.Display = null,
 };
 
+/// Windows has no EGL. Each renderer creates its own WGL context (see
+/// `wgl.zig`), so the device holds no state there.
+const is_windows = builtin.target.os.tag == .windows;
+
 /// The EGL display.
 ///
 /// The lifecycle of this display is always managed externally, both in the
 /// cases where we were given a display as a config option, or we use the
 /// systemwide default display that is cleaned up by the OS.
-display: *egl.Display,
+display: if (is_windows) void else *egl.Display,
 
 /// The EGL config used to create surface renderer contexts. Chosen
 /// once here so that all contexts share compatible capabilities.
-config: *egl.Config,
+config: if (is_windows) void else *egl.Config,
 
 pub fn init(alloc: Allocator, options: Options) !*Device {
     const self = try alloc.create(Device);
     errdefer alloc.destroy(self);
+
+    if (comptime is_windows) {
+        self.* = .{ .display = {}, .config = {} };
+        return self;
+    }
 
     try egl.load();
 
