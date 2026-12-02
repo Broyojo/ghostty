@@ -203,6 +203,11 @@ pub fn threadExit(self: *Exec, td: *termio.Termio.ThreadData) void {
     // Quit our read thread after exiting the subprocess so that
     // we don't get stuck waiting for data to stop flowing if it is
     // a particularly noisy process.
+    if (comptime builtin.target.os.tag == .windows) {
+        stopReadThreadWindows(exec);
+        return;
+    }
+
     switch (posix.errno(posix.system.write(exec.read_thread_pipe, "x", 1))) {
         .SUCCESS => {},
 
@@ -216,14 +221,33 @@ pub fn threadExit(self: *Exec, td: *termio.Termio.ThreadData) void {
         ),
     }
 
-    if (comptime builtin.target.os.tag == .windows) {
-        // Interrupt the blocking read so the thread can see the quit message
-        if (windows.exp.kernel32.CancelIoEx(exec.read_thread_fd, null) == windows.FALSE) {
-            switch (windows.GetLastError()) {
-                .NOT_FOUND => {},
-                else => |err| log.warn("error interrupting read thread err={}", .{err}),
-            }
-        }
+    exec.read_thread.join();
+}
+
+/// Stop the Windows read thread. It blocks in a synchronous ReadFile on
+/// the pty output pipe, which CancelIoEx doesn't interrupt when called
+/// from another thread, so we cancel with CancelSynchronousIo instead.
+/// A cancel only lands while the thread is inside ReadFile, so keep
+/// cancelling until the thread exits.
+fn stopReadThreadWindows(exec: *ThreadData) void {
+    var written: windows.DWORD = 0;
+    if (windows.exp.kernel32.WriteFile(
+        exec.read_thread_pipe,
+        "x",
+        1,
+        &written,
+        null,
+    ) == windows.FALSE) {
+        log.warn(
+            "error writing to read thread quit pipe err={}",
+            .{windows.GetLastError()},
+        );
+    }
+
+    const handle = exec.read_thread.getHandle();
+    while (windows.exp.kernel32.WaitForSingleObject(handle, 10) == windows.WAIT_TIMEOUT) {
+        // NOT_FOUND just means the thread isn't blocked in I/O right now.
+        _ = windows.exp.kernel32.CancelSynchronousIo(handle);
     }
 
     exec.read_thread.join();
@@ -1795,6 +1819,13 @@ pub const ReadThread = struct {
                     switch (err) {
                         // Check for a quit signal
                         .OPERATION_ABORTED => break,
+
+                        // The pty side of the pipe closed, so there is
+                        // nothing more to read.
+                        .BROKEN_PIPE => {
+                            log.info("io reader exiting: pty pipe closed", .{});
+                            return;
+                        },
 
                         else => {
                             log.err("io reader error err={}", .{err});
