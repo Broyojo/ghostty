@@ -382,6 +382,7 @@ pub const App = struct {
 pub const Platform = union(PlatformTag) {
     macos: MacOS,
     ios: IOS,
+    windows: Windows,
 
     // If our build target for libghostty is not darwin then we do
     // not include macos support at all.
@@ -395,6 +396,13 @@ pub const Platform = union(PlatformTag) {
         uiview: objc.Object,
     } else void;
 
+    pub const Windows = if (builtin.target.os.tag == .windows) struct {
+        /// The HWND hosting the surface. Optional: the renderer draws
+        /// offscreen and the host presents frames it gets from
+        /// `ghostty_surface_take_frame`, so this is informational today.
+        hwnd: ?*anyopaque,
+    } else void;
+
     // The C ABI compatible version of this union. The tag is expected
     // to be stored elsewhere.
     pub const C = extern union {
@@ -404,6 +412,10 @@ pub const Platform = union(PlatformTag) {
 
         ios: extern struct {
             uiview: ?*anyopaque,
+        },
+
+        windows: extern struct {
+            hwnd: ?*anyopaque,
         },
     };
 
@@ -424,6 +436,11 @@ pub const Platform = union(PlatformTag) {
                     break :ios error.UIViewMustBeSet);
                 break :ios .{ .ios = .{ .uiview = uiview } };
             } else error.UnsupportedPlatform,
+
+            .windows => if (Windows != void)
+                .{ .windows = .{ .hwnd = c_platform.windows.hwnd } }
+            else
+                error.UnsupportedPlatform,
         };
     }
 };
@@ -434,6 +451,7 @@ pub const PlatformTag = enum(c_int) {
 
     macos = 1,
     ios = 2,
+    windows = 3,
 };
 
 pub const EnvVar = extern struct {
@@ -1549,6 +1567,31 @@ pub const CAPI = struct {
         cell_height_px: u32,
     };
 
+    // ghostty_surface_frame_s
+    const SurfaceFrame = extern struct {
+        width: u32 = 0,
+        height: u32 = 0,
+        pixels: ?[*]const u8 = null,
+        internal: ?*anyopaque = null,
+    };
+
+    /// The renderer's exported frame type. Only renderers that hand
+    /// frames to the apprt (OpenGL) have a CPU `memory` variant; for
+    /// the rest (Metal) there are never frames to take.
+    const ExportedFrame = renderer.Renderer.ExportedFrame;
+    const has_memory_frames = ExportedFrame != void and @hasField(ExportedFrame, "memory");
+    const MemoryFrame = if (has_memory_frames) @FieldType(ExportedFrame, "memory") else void;
+
+    /// Convert tightly packed RGBA pixels to BGRA in place. The renderer
+    /// already exports rows top row first; BGRA is the byte order Windows
+    /// bitmaps (and most 2D APIs) expect.
+    fn rgbaToBgra(pixels: []u8) void {
+        var i: usize = 0;
+        while (i + 3 < pixels.len) : (i += 4) {
+            std.mem.swap(u8, &pixels[i], &pixels[i + 2]);
+        }
+    }
+
     // ghostty_clipboard_content_s
     //
     // One representation of clipboard contents. The data is binary-safe
@@ -1995,6 +2038,51 @@ pub const CAPI = struct {
     /// to the pty and the renderer.
     export fn ghostty_surface_set_size(surface: *Surface, w: u32, h: u32) void {
         surface.updateSize(w, h);
+    }
+
+    /// Take the latest rendered frame, if a new one is ready since the
+    /// last call. Hosts call this when they get GHOSTTY_ACTION_RENDER.
+    /// On success the frame must be freed with ghostty_surface_frame_free.
+    /// Pixels are premultiplied BGRA8, top row first, width * 4 bytes
+    /// per row. Always false for renderers that present directly to a
+    /// view (Metal on macOS/iOS).
+    export fn ghostty_surface_take_frame(surface: *Surface, out: *SurfaceFrame) bool {
+        out.* = .{};
+        if (comptime !has_memory_frames) return false;
+
+        const frame = surface.core_surface.renderer.takeFrame() orelse return false;
+        const mem: MemoryFrame = switch (frame) {
+            .memory => |m| m,
+            else => {
+                frame.deinit();
+                return false;
+            },
+        };
+
+        const boxed = mem.alloc.create(MemoryFrame) catch {
+            mem.deinit();
+            return false;
+        };
+        boxed.* = mem;
+        rgbaToBgra(mem.pixels);
+
+        out.* = .{
+            .width = mem.width,
+            .height = mem.height,
+            .pixels = mem.pixels.ptr,
+            .internal = boxed,
+        };
+        return true;
+    }
+
+    /// Free a frame returned by ghostty_surface_take_frame.
+    export fn ghostty_surface_frame_free(frame: *SurfaceFrame) void {
+        defer frame.* = .{};
+        if (comptime !has_memory_frames) return;
+        const boxed: *MemoryFrame = @ptrCast(@alignCast(frame.internal orelse return));
+        const alloc = boxed.alloc;
+        boxed.deinit();
+        alloc.destroy(boxed);
     }
 
     /// Return the size information a surface has.
