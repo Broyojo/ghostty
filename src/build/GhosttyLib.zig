@@ -20,6 +20,9 @@ dsym: ?std.Build.LazyPath,
 pkg_config: ?std.Build.LazyPath,
 pkg_config_static: ?std.Build.LazyPath,
 
+/// The DLL import library (Windows shared builds only).
+implib: ?std.Build.LazyPath = null,
+
 pub fn initStatic(
     b: *std.Build,
     deps: *const SharedDeps,
@@ -138,6 +141,10 @@ pub fn initShared(
         .dsym = dsymutil,
         .pkg_config = pcs.shared,
         .pkg_config_static = pcs.static,
+        .implib = if (deps.config.target.result.os.tag == .windows)
+            lib.getEmittedImplib()
+        else
+            null,
     };
 }
 
@@ -178,6 +185,12 @@ pub fn install(self: *const GhosttyLib, name: []const u8) void {
     const step = b.getInstallStep();
     const lib_install = b.addInstallLibFile(self.output, name);
     step.dependOn(&lib_install.step);
+
+    // The import library names the DLL it was linked as ("ghostty.dll"),
+    // so on Windows the DLL must be installed under that name too.
+    if (self.implib) |implib| {
+        step.dependOn(&b.addInstallLibFile(implib, "ghostty.lib").step);
+    }
 
     if (self.pkg_config) |pc| {
         step.dependOn(&b.addInstallFileWithDir(

@@ -298,7 +298,9 @@ pub fn build(b: *std.Build) !void {
         if (!config.target.result.os.tag.isDarwin()) {
             lib_shared.installHeader(); // Only need one header
             if (config.target.result.os.tag == .windows) {
-                lib_shared.install("ghostty-internal.dll");
+                // Keep the DLL's link name so it matches its import
+                // library (ghostty.lib) and hosts can load "ghostty".
+                lib_shared.install("ghostty.dll");
                 lib_static.install("ghostty-internal-static.lib");
             } else {
                 lib_shared.install("ghostty-internal.so");
