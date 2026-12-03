@@ -1,0 +1,79 @@
+# Ghostty for Windows (unofficial)
+
+A native Windows app for [Ghostty](https://ghostty.org), built the way the
+macOS app is: a platform-native UI (here C# and WinUI 3, the Windows App SDK)
+around `libghostty`, the shared core written in Zig.
+
+This lives in a fork. Ghostty's maintainers don't support Windows, so please
+don't report problems with this app to the Ghostty project.
+
+## Status
+
+Working:
+
+- Tabs in the title bar, splits (with draggable dividers, zoom, equalize and
+  dimmed unfocused splits), multiple windows
+- The command palette (Ctrl+Shift+P), find (Ctrl+Shift+F), the right-click menu
+- The quick terminal on a global hotkey, e.g.
+  `keybind = global:ctrl+grave_accent=toggle_quick_terminal`
+- Themes, system fonts, config reload (Ctrl+Shift+,), `window-theme`,
+  `background-opacity` (as acrylic), high DPI
+- Clipboard with Ghostty's paste protection, desktop notifications (OSC 9 and
+  777) as toasts, the bell, link previews, mouse hiding while typing
+- PowerShell 7 (or Windows PowerShell) as the default shell
+
+Not yet:
+
+- Input method editors (IME) for languages like Japanese and Chinese
+- Unblurred transparency (`background-blur = false`); translucent terminals
+  are always acrylic for now
+- Taskbar progress (OSC 9;4)
+- Zero-copy GPU presentation: frames are copied from the GPU to the screen
+  through the CPU, which costs throughput on big outputs
+- Restoring windows and tabs on restart
+
+## Building
+
+You need [Zig](https://ziglang.org) 0.17.x (on any OS) and the
+[.NET 10 SDK](https://dotnet.microsoft.com) on Windows.
+
+1. Build `libghostty` for Windows. This works from Windows, macOS or Linux;
+   from macOS or Linux it also installs the themes:
+
+   ```sh
+   zig build -Dapp-runtime=none -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+   ```
+
+   This puts `ghostty.dll` in `zig-out/lib` and the resources (themes, shell
+   integration, terminfo) in `zig-out/share`.
+
+2. Build the app on Windows:
+
+   ```sh
+   dotnet publish windows/Ghostty/Ghostty.csproj -c Release -o publish
+   ```
+
+   `publish/GhosttyWindows.exe` is a self-contained app: copy the folder
+   anywhere and run it. Debug builds (`dotnet build`) need the .NET runtime
+   installed instead.
+
+CI builds the same thing on every push: see
+[`.github/workflows/windows-app.yml`](../.github/workflows/windows-app.yml).
+The app is in each run's `Ghostty-windows-x64` artifact.
+
+## Configuration
+
+Ghostty reads its config from `%LOCALAPPDATA%\ghostty\config.ghostty`. Every
+option is documented at [ghostty.org/docs/config](https://ghostty.org/docs/config);
+keybindings use Ctrl+Shift where macOS uses Cmd.
+
+## Layout
+
+- `Ghostty/`: the app
+  - `GhosttyRuntime.cs`: the libghostty app, its callbacks and actions
+  - `MainWindow.xaml(.cs)`: a window with tabs; also the quick terminal
+  - `SplitPanel.cs`: a tab's split tree and its layout
+  - `TerminalView.cs`: one terminal surface (rendering and input)
+  - `CommandPalette.cs`, `SearchBar.cs`, `QuickTerminal.cs`, `GlobalKeys.cs`
+  - `Interop/`: bindings to `ghostty.h` and the few Win32 calls needed
+- `devhost/`: small C test programs for libghostty on Windows
