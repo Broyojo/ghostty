@@ -20,11 +20,14 @@ Working:
   `background-opacity` (as acrylic), high DPI
 - Clipboard with Ghostty's paste protection, desktop notifications (OSC 9 and
   777) as toasts, the bell, link previews, mouse hiding while typing
-- PowerShell 7 (or Windows PowerShell) as the default shell
+- Input methods (IMEs) for Japanese, Chinese, Korean and others, and dead
+  keys
+- PowerShell 7 (or Windows PowerShell) as the default shell, run through
+  Windows Terminal's console host (OpenConsole), which is faster and more
+  up to date than the one in Windows
 
 Not yet:
 
-- Input method editors (IME) for languages like Japanese and Chinese
 - Unblurred transparency (`background-blur = false`); translucent terminals
   are always acrylic for now
 - Taskbar progress (OSC 9;4)
