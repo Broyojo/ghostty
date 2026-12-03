@@ -41,8 +41,14 @@ Working:
   splits open in the current directory, prompts are marked (jump between
   them, no close confirmation at a prompt), and the title follows the
   directory and the running command
+- Undo closing a terminal, tab or window (Ctrl+Shift+Z, redo with
+  Ctrl+Shift+Y) for `undo-timeout` (5 seconds): it comes back with its
+  processes still running
 
 Not yet:
+
+- Dragging tabs out into a new window or between windows
+- The terminal inspector
 
 
 ## Installing
