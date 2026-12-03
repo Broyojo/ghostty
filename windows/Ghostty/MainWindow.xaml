@@ -26,8 +26,26 @@
             TabCloseRequested="OnTabCloseRequested"
             SelectionChanged="OnSelectionChanged">
             <TabView.TabStripFooter>
-                <!-- Drag area; leaves room for the caption buttons. -->
-                <Grid x:Name="DragRegion" Background="Transparent" MinWidth="160" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <!-- Next to "+": open a tab with another shell. -->
+                    <Button
+                        x:Name="ShellMenuButton"
+                        Grid.Column="0"
+                        Padding="6,4"
+                        Margin="0,10,0,0"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        ToolTipService.ToolTip="Open a new tab with…">
+                        <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                    </Button>
+                    <!-- Drag area; leaves room for the caption buttons. -->
+                    <Grid x:Name="DragRegion" Grid.Column="1" Background="Transparent" MinWidth="160" />
+                </Grid>
             </TabView.TabStripFooter>
         </TabView>
 

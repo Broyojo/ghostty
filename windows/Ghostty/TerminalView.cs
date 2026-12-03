@@ -30,6 +30,9 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     /// <summary>Where to start the shell, for a restored terminal. Otherwise inherited or the default.</summary>
     public string? WorkingDirectory { get; init; }
 
+    /// <summary>The shell to run instead of the configured command (the shell menu), if any.</summary>
+    public string? Command { get; init; }
+
     /// <summary>
     /// Take focus once loaded (a new terminal). Restored terminals don't:
     /// only the one that had focus in its tab takes it back.
@@ -245,9 +248,17 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         config.Context = _context;
 
         var cwd = WorkingDirectory != null ? System.Text.Encoding.UTF8.GetBytes(WorkingDirectory + "\0") : null;
+        var command = Command != null ? System.Text.Encoding.UTF8.GetBytes(Command + "\0") : null;
         fixed (byte* cwdPtr = cwd)
+        fixed (byte* commandPtr = command)
         {
             if (cwdPtr != null) config.WorkingDirectory = cwdPtr;
+            if (commandPtr != null)
+            {
+                // An interactive shell: close when it exits, like the default one.
+                config.Command = commandPtr;
+                config.WaitAfterCommand = 0;
+            }
             Surface = Native.ghostty_surface_new(GhosttyRuntime.App, &config);
         }
         if (Surface == 0)

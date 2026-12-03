@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(_palette, 1);
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
+        ShellMenuButton.Click += (_, _) => ShowShellMenu();
         Activated += OnActivated;
         // Minimized or hidden windows' terminals stop rendering, like the
         // macOS app does for occluded windows.
@@ -72,12 +73,42 @@ public sealed partial class MainWindow : Window
     private TabViewItem? ItemFor(SplitPanel panel) =>
         Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, panel));
 
-    internal TerminalView NewView(nint inheritFrom, SurfaceContext context) =>
-        new(inheritFrom, context) { Window = this };
+    internal TerminalView NewView(nint inheritFrom, SurfaceContext context, string? command = null) =>
+        new(inheritFrom, context) { Window = this, Command = command };
 
-    /// <summary>A terminal for a restored session: in the given directory, not taking focus.</summary>
-    internal TerminalView RestoredView(SurfaceContext context, string? workingDirectory) =>
-        new(0, context) { Window = this, WorkingDirectory = workingDirectory, FocusOnLoad = false };
+    /// <summary>A terminal for a restored session: its shell, in its directory, not taking focus.</summary>
+    internal TerminalView RestoredView(SurfaceContext context, string? workingDirectory, string? command) =>
+        new(0, context) { Window = this, WorkingDirectory = workingDirectory, Command = command, FocusOnLoad = false };
+
+    /// <summary>The shell menu: a new tab with any detected shell, plus config and the palette.</summary>
+    private void ShowShellMenu()
+    {
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        foreach (var shell in Shells.Detect())
+        {
+            var item = new MenuFlyoutItem { Text = shell.Name };
+            item.Click += (_, _) => AddTab(shell);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var config = new MenuFlyoutItem { Text = "Open Config", Icon = new FontIcon { Glyph = "\uE713" } };
+        config.Click += (_, _) => { if (SelectedPanel?.Focused is { } v) Native.BindingAction(v.Surface, "open_config"); };
+        menu.Items.Add(config);
+        var palette = new MenuFlyoutItem { Text = "Command Palette", Icon = new FontIcon { Glyph = "\uE721" } };
+        palette.Click += (_, _) => { if (SelectedPanel?.Focused is { } v) ToggleCommandPalette(v); };
+        menu.Items.Add(palette);
+
+        menu.Closed += (_, _) => FocusCurrentTerminal();
+        menu.ShowAt(ShellMenuButton);
+    }
+
+    /// <summary>A new tab running the given shell (the shell menu).</summary>
+    internal void AddTab(ShellProfile shell)
+    {
+        var from = SelectedPanel?.Focused?.Surface ?? 0;
+        AddTab(NewView(from, from != 0 ? SurfaceContext.Tab : SurfaceContext.Window, shell.Command));
+    }
 
     internal int SelectedTabIndex
     {
@@ -371,8 +402,9 @@ public sealed partial class MainWindow : Window
     // -----------------------------------------------------------------------
     // Splits
 
+    /// <summary>A split runs the same shell as the terminal it splits, like Windows Terminal.</summary>
     internal void NewSplit(TerminalView from, SplitDirection direction) =>
-        from.Panel?.Split(from, NewView(from.Surface, SurfaceContext.Split), direction);
+        from.Panel?.Split(from, NewView(from.Surface, SurfaceContext.Split, from.Command), direction);
 
     // -----------------------------------------------------------------------
     // Window state

@@ -46,10 +46,13 @@ internal sealed class TabState
     public int Focused { get; set; }
 }
 
-/// <summary>A split tree node: a terminal (Pwd) or a split (Horizontal, Ratio, First, Second).</summary>
+/// <summary>A split tree node: a terminal (Pwd, Command) or a split (Horizontal, Ratio, First, Second).</summary>
 internal sealed class NodeState
 {
     public string? Pwd { get; set; }
+
+    /// <summary>The shell, if not the configured command (from the shell menu).</summary>
+    public string? Command { get; set; }
     public bool? Horizontal { get; set; }
     public double Ratio { get; set; } = 0.5;
     public NodeState? First { get; set; }
@@ -149,7 +152,8 @@ internal static unsafe class Session
         foreach (var tab in state.Tabs)
         {
             var leaves = new List<TerminalView>();
-            var first = window.RestoredView(window.Panels.Any() ? SurfaceContext.Tab : SurfaceContext.Window, LeftmostPwd(tab.Root));
+            var leftmost = Leftmost(tab.Root);
+            var first = window.RestoredView(window.Panels.Any() ? SurfaceContext.Tab : SurfaceContext.Window, ExistingDirectory(leftmost.Pwd), leftmost.Command);
             leaves.Add(first);
             var panel = window.AddTab(first);
             Build(window, panel, tab.Root, first, leaves);
@@ -160,8 +164,7 @@ internal static unsafe class Session
         return true;
     }
 
-    private static string? LeftmostPwd(NodeState node) =>
-        node.First != null ? LeftmostPwd(node.First) : ExistingDirectory(node.Pwd);
+    private static NodeState Leftmost(NodeState node) => node.First != null ? Leftmost(node.First) : node;
 
     /// <summary>A saved directory, if it still exists; otherwise the default.</summary>
     private static string? ExistingDirectory(string? path) =>
@@ -176,7 +179,8 @@ internal static unsafe class Session
     {
         if (node.First == null || node.Second == null) return;
 
-        var second = window.RestoredView(SurfaceContext.Split, LeftmostPwd(node.Second));
+        var secondLeaf = Leftmost(node.Second);
+        var second = window.RestoredView(SurfaceContext.Split, ExistingDirectory(secondLeaf.Pwd), secondLeaf.Command);
         bool horizontal = node.Horizontal ?? true;
         var branch = panel.Split(leftmost, second, horizontal ? SplitDirection.Right : SplitDirection.Down);
         if (branch != null) branch.Ratio = Math.Clamp(node.Ratio, 0.1, 0.9);
@@ -287,7 +291,7 @@ internal static unsafe class Session
             First = Capture(b.First),
             Second = Capture(b.Second),
         },
-        SplitLeaf l => new NodeState { Pwd = l.View.Pwd },
+        SplitLeaf l => new NodeState { Pwd = l.View.Pwd, Command = l.View.Command },
         _ => new NodeState(),
     };
 

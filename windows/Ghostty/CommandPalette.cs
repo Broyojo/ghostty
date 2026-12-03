@@ -105,6 +105,13 @@ internal sealed partial class CommandPalette : Grid
             }
         }
 
+        // A tab with any of the shells in the shell menu.
+        foreach (var shell in Shells.Detect())
+        {
+            var s = shell;
+            options.Add(new Option($"New Tab: {s.Name}", s.Command, null, () => target.Window?.AddTab(s)));
+        }
+
         if (Native.ConfigGet(config, "command-palette-entry", out CommandList list))
         {
             unsafe
