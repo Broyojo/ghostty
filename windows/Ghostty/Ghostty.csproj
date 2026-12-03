@@ -22,6 +22,10 @@
     <UseWinUI>true</UseWinUI>
     <!-- Unpackaged, with the Windows App SDK runtime bundled next to the exe. -->
     <WindowsPackageType>None</WindowsPackageType>
+    <!-- Generates resources.pri and puts it and the compiled XAML in the
+         publish output; without it a published unpackaged app can't load
+         its XAML. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Release builds carry the .NET runtime too, so nothing needs installing. -->
     <SelfContained Condition="'$(Configuration)' == 'Release'">true</SelfContained>
