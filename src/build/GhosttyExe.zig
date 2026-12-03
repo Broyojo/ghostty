@@ -19,7 +19,7 @@ pub fn init(b: *std.Build, cfg: *const Config, deps: *const SharedDeps) !Ghostty
             .optimize = cfg.optimize,
             .strip = cfg.strip,
             .omit_frame_pointer = cfg.omitFramePointer(),
-            .unwind_tables = if (cfg.strip) .none else .sync,
+            .unwind_tables = cfg.unwindTables(),
         }),
         // Crashes on x86_64 self-hosted on 0.15.1
         .use_llvm = true,

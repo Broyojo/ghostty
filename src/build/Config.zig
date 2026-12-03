@@ -929,6 +929,14 @@ pub fn omitFramePointer(self: *const Config) bool {
     return self.strip;
 }
 
+/// Unwind tables to emit. Stripped builds drop them, except on Windows,
+/// where x64 code needs them for structured exception handling (the
+/// MinGW C runtime even fails to compile without them).
+pub fn unwindTables(self: *const Config) std.builtin.UnwindTables {
+    if (self.target.result.os.tag == .windows) return .sync;
+    return if (self.strip) .none else .sync;
+}
+
 /// Returns the libghostty-vt version when `-Dlib-version-string` isn't set.
 ///
 /// A LIB_VERSION file is used as is, and so is `lib_version` when Ghostty
