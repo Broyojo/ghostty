@@ -19,7 +19,8 @@ Working:
 - Themes, system fonts, config reload (Ctrl+Shift+,), `window-theme`,
   `background-opacity` (as acrylic), high DPI
 - Clipboard with Ghostty's paste protection, desktop notifications (OSC 9 and
-  777) as toasts, the bell, link previews, mouse hiding while typing
+  777) as toasts, progress reports (OSC 9;4) on the taskbar button, the
+  bell, link previews, mouse hiding while typing
 - Input methods (IMEs) for Japanese, Chinese, Korean and others, and dead
   keys
 - PowerShell 7 (or Windows PowerShell) as the default shell, run through
@@ -30,7 +31,6 @@ Not yet:
 
 - Unblurred transparency (`background-blur = false`); translucent terminals
   are always acrylic for now
-- Taskbar progress (OSC 9;4)
 - Zero-copy GPU presentation: frames are copied from the GPU to the screen
   through the CPU, which costs throughput on big outputs
 - Restoring windows and tabs on restart
