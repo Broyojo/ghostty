@@ -224,6 +224,21 @@ fn prepareContext(getProcAddress: anytype) !void {
     // Register our debug message callback with the OpenGL context.
     gl.glad.context.DebugMessageCallback.?(glDebugMessageCallback, null);
 
+    // On Windows every frame is read back to the CPU (see `present`), and
+    // NVIDIA warns each time that the read waits for rendering. That's
+    // expected there, so don't log it for every frame.
+    if (comptime is_windows) {
+        const nvidia_pixel_transfer_sync: gl.c.GLuint = 131154;
+        gl.glad.context.DebugMessageControl.?(
+            gl.c.GL_DEBUG_SOURCE_API,
+            gl.c.GL_DEBUG_TYPE_PERFORMANCE,
+            gl.c.GL_DONT_CARE,
+            1,
+            &nvidia_pixel_transfer_sync,
+            gl.c.GL_FALSE,
+        );
+    }
+
     // Enable SRGB framebuffer for linear blending support.
     try gl.enable(gl.c.GL_FRAMEBUFFER_SRGB);
 }
