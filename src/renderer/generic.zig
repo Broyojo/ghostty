@@ -878,8 +878,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             defer arena.deinit();
             const arena_alloc = arena.allocator();
 
-            // Load our custom shaders
-            const custom_shaders: []const [:0]const u8 = shadertoy.loadFromFiles(
+            // Load our custom shaders, if this renderer supports them.
+            const supported = !@hasDecl(GraphicsAPI, "custom_shaders_supported") or
+                GraphicsAPI.custom_shaders_supported;
+            if (!supported and self.config.custom_shaders.value.items.len > 0) {
+                log.warn("custom shaders aren't supported by this renderer yet, ignoring them", .{});
+            }
+            const custom_shaders: []const [:0]const u8 = if (!supported) &.{} else shadertoy.loadFromFiles(
                 arena_alloc,
                 self.config.custom_shaders,
                 GraphicsAPI.custom_shader_target,
