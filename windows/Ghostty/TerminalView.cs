@@ -17,7 +17,7 @@ using Windows.System;
 
 namespace Ghostty;
 
-internal sealed unsafe partial class TerminalView : UserControl
+internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
 {
     public nint Surface { get; private set; }
     public MainWindow? Window { get; set; }
@@ -100,6 +100,48 @@ internal sealed unsafe partial class TerminalView : UserControl
         }
     }
 
+    // -----------------------------------------------------------------------
+    // IME (see Interop/Tsf.cs)
+
+    void ITsfTarget.SetPreedit(string text)
+    {
+        if (Surface != 0) Native.Preedit(Surface, text.Length > 0 ? text : null);
+    }
+
+    void ITsfTarget.CommitText(string text) => SendText(text);
+
+    Win32.RECT ITsfTarget.CursorRect()
+    {
+        if (Surface == 0 || Window == null) return default;
+        // libghostty gives the cursor in DIPs from our top-left: x is the
+        // middle of the cell, y its bottom.
+        double x, y, w, h;
+        Native.ghostty_surface_ime_point(Surface, &x, &y, &w, &h);
+        var origin = TransformToVisual(null).TransformPoint(default);
+        return ScreenRect(origin.X + x, origin.Y + y - h, Math.Max(w, 1), h);
+    }
+
+    Win32.RECT ITsfTarget.ViewRect()
+    {
+        var origin = TransformToVisual(null).TransformPoint(default);
+        return ScreenRect(origin.X, origin.Y, ActualWidth, ActualHeight);
+    }
+
+    /// <summary>A rectangle in DIPs from the window's content origin, in screen pixels.</summary>
+    private Win32.RECT ScreenRect(double x, double y, double w, double h)
+    {
+        var p = new Win32.POINT();
+        if (Window != null) Win32.ClientToScreen(Window.Hwnd, ref p);
+        double s = _scale;
+        return new Win32.RECT
+        {
+            Left = p.X + (int)Math.Round(x * s),
+            Top = p.Y + (int)Math.Round(y * s),
+            Right = p.X + (int)Math.Round((x + w) * s),
+            Bottom = p.Y + (int)Math.Round((y + h) * s),
+        };
+    }
+
     /// <param name="inheritFrom">A surface whose config (cwd, font size) to inherit, or 0.</param>
     public TerminalView(nint inheritFrom, SurfaceContext context)
     {
@@ -129,12 +171,19 @@ internal sealed unsafe partial class TerminalView : UserControl
 
         Loaded += OnLoaded;
         SizeChanged += (_, _) => UpdateSize();
-        GotFocus += (_, _) =>
+        GotFocus += (_, e) =>
         {
             SetBell(false);
             if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 1);
+            // Not when the focus is in the search bar: that's a text box
+            // with its own IME support.
+            if (ForTerminal(e)) Tsf.Focus(this);
         };
-        LostFocus += (_, _) => { if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0); };
+        LostFocus += (_, _) =>
+        {
+            Tsf.Unfocus(this);
+            if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0);
+        };
 
         PreviewKeyDown += (_, e) => OnKey(e, down: true);
         PreviewKeyUp += (_, e) => OnKey(e, down: false);
@@ -388,6 +437,16 @@ internal sealed unsafe partial class TerminalView : UserControl
         // Text from IMEs and synthesized Unicode input arrives as
         // VK_PACKET/VK_PROCESSKEY and is delivered via CharacterReceived.
         if (vk == Win32.VK_PACKET || vk == Win32.VK_PROCESSKEY) return;
+
+        // Text an IME just finished goes before the key that finished it.
+        Tsf.FlushPendingComposition();
+        // Keys during a composition are the IME's (it passes on the ones
+        // it doesn't use once the composition ends).
+        if (Tsf.HasActiveComposition)
+        {
+            e.Handled = true;
+            return;
+        }
 
         var status = e.KeyStatus;
         var key = new InputKey

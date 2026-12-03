@@ -105,6 +105,14 @@ internal static unsafe class Win32
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int X, Y; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    /// <summary>The window with keyboard focus on this thread.</summary>
+    [DllImport("user32.dll")] public static extern nint GetFocus();
+
+    [DllImport("user32.dll")] public static extern int ClientToScreen(nint hwnd, ref POINT p);
+
     [DllImport("user32.dll", EntryPoint = "GetCursorPos")] private static extern int GetCursorPosNative(out POINT p);
     public static bool GetCursorPos(out POINT p) => GetCursorPosNative(out p) != 0;
     public static bool IsToggled(int vk) => (GetKeyState(vk) & 1) != 0;
