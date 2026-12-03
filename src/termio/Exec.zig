@@ -2014,10 +2014,9 @@ fn execCommand(
                 // (extra process in the tree, per-process cmd AutoRun
                 // state not reaching the user's actual shell).
                 //
-                // Values with arguments are split on whitespace. This
-                // does not honor Windows CLI quoting rules; users who
-                // need quoted arguments should use the direct command
-                // form, which takes an argv array as-is.
+                // Values with arguments are split with the Windows quoting
+                // rules (see windowsArgs), so a program path with spaces
+                // can be quoted: "C:\Program Files\Git\bin\bash.exe" -l
                 //
                 // Note we don't free any of the memory below since it is
                 // allocated in the arena.
@@ -2034,10 +2033,7 @@ fn execCommand(
                         try alloc.dupe(u8, v);
                     try args.append(alloc, try alloc.dupeSentinel(u8, argv0, 0));
                 } else {
-                    var it = std.mem.tokenizeAny(u8, v, " \t");
-                    while (it.next()) |tok| {
-                        try args.append(alloc, try alloc.dupeSentinel(u8, tok, 0));
-                    }
+                    try windowsArgs(alloc, v, &args);
                 }
                 break :shell try args.toOwnedSlice(alloc);
             } else {
@@ -2055,6 +2051,87 @@ fn execCommand(
             break :shell try args.toOwnedSlice(alloc);
         },
     };
+}
+
+/// Split a command line into arguments the way Windows programs do
+/// (CommandLineToArgvW and the C runtime): whitespace separates arguments
+/// outside double quotes, "" inside quotes is a literal quote, and
+/// backslashes are literal except before a quote, where each pair is one
+/// backslash and an odd one escapes the quote.
+fn windowsArgs(
+    alloc: Allocator,
+    cmdline: []const u8,
+    args: *std.ArrayList([:0]const u8),
+) Allocator.Error!void {
+    var arg: std.ArrayList(u8) = .empty;
+    defer arg.deinit(alloc);
+    var in_arg = false;
+    var quoted = false;
+    var i: usize = 0;
+    while (i < cmdline.len) {
+        const c = cmdline[i];
+        if (!quoted and (c == ' ' or c == '\t')) {
+            if (in_arg) {
+                try args.append(alloc, try alloc.dupeSentinel(u8, arg.items, 0));
+                arg.clearRetainingCapacity();
+                in_arg = false;
+            }
+            i += 1;
+            continue;
+        }
+        in_arg = true;
+        if (c == '\\') {
+            var n: usize = 0;
+            while (i < cmdline.len and cmdline[i] == '\\') : (i += 1) n += 1;
+            if (i < cmdline.len and cmdline[i] == '"') {
+                try arg.appendNTimes(alloc, '\\', n / 2);
+                if (n % 2 == 1) {
+                    try arg.append(alloc, '"');
+                    i += 1;
+                }
+            } else {
+                try arg.appendNTimes(alloc, '\\', n);
+            }
+            continue;
+        }
+        if (c == '"') {
+            if (quoted and i + 1 < cmdline.len and cmdline[i + 1] == '"') {
+                try arg.append(alloc, '"');
+                i += 2;
+            } else {
+                quoted = !quoted;
+                i += 1;
+            }
+            continue;
+        }
+        try arg.append(alloc, c);
+        i += 1;
+    }
+    if (in_arg) try args.append(alloc, try alloc.dupeSentinel(u8, arg.items, 0));
+}
+
+test windowsArgs {
+    const testing = std.testing;
+    var arena: ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const cases = [_]struct { []const u8, []const []const u8 }{
+        .{ "pwsh -NoLogo", &.{ "pwsh", "-NoLogo" } },
+        .{ "\"C:\\Program Files\\Git\\bin\\bash.exe\" --login -i", &.{ "C:\\Program Files\\Git\\bin\\bash.exe", "--login", "-i" } },
+        .{ "  wsl.exe   -d Ubuntu  ", &.{ "wsl.exe", "-d", "Ubuntu" } },
+        .{ "a \"b c\"d e", &.{ "a", "b cd", "e" } },
+        .{ "a\\\\b \"c\\\\\" d", &.{ "a\\\\b", "c\\", "d" } },
+        .{ "say \\\"hi\\\"", &.{ "say", "\"hi\"" } },
+        .{ "\"a \"\"quoted\"\" word\"", &.{"a \"quoted\" word"} },
+        .{ "empty \"\" arg", &.{ "empty", "", "arg" } },
+    };
+    for (cases) |case| {
+        var args: std.ArrayList([:0]const u8) = .empty;
+        try windowsArgs(alloc, case[0], &args);
+        try testing.expectEqual(case[1].len, args.items.len);
+        for (case[1], args.items) |want, got| try testing.expectEqualStrings(want, got);
+    }
 }
 
 /// Append a value to an environment variable such as PATH.
