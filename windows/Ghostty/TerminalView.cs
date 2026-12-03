@@ -71,6 +71,9 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         Visibility = Visibility.Collapsed,
     };
     private WriteableBitmap? _bitmap;
+    // With the Direct3D renderer, frames go straight to this panel's swap
+    // chain; the image above is only for renderers that hand over frames.
+    private SwapChainPanel? _panel;
     private GCHandle _self;
     private readonly nint _inheritFrom;
     private readonly SurfaceContext _context;
@@ -268,6 +271,9 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
             return;
         }
 
+        nint swapChain = Native.ghostty_surface_swap_chain(Surface);
+        if (swapChain != 0) AttachSwapChain(swapChain);
+
         UpdateSize();
         if (FocusOnLoad || ReferenceEquals(Panel?.Focused, this)) Focus(FocusState.Programmatic);
         // A surface starts out focused; tell it otherwise, or it draws a
@@ -353,9 +359,44 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     // -----------------------------------------------------------------------
     // Rendering
 
+    /// <summary>Show the renderer's swap chain (ISwapChainPanelNative::SetSwapChain).</summary>
+    private void AttachSwapChain(nint swapChain)
+    {
+        // Hit-testable: it's what the mouse lands on (see ForTerminal).
+        // Transparent until the first frame, like the image it replaces.
+        _panel = new SwapChainPanel();
+        ((Grid)Content).Children.Insert(0, _panel);
+        _image.Visibility = Visibility.Collapsed;
+
+        nint unknown = WinRT.MarshalInspectable<SwapChainPanel>.FromManaged(_panel);
+        try
+        {
+            Guid iid = new("63aad0b8-7c24-40ff-85a8-640d944cc325"); // ISwapChainPanelNative
+            if (Marshal.QueryInterface(unknown, in iid, out nint native) < 0)
+            {
+                Log.Error("SwapChainPanel has no ISwapChainPanelNative");
+                return;
+            }
+            try
+            {
+                var setSwapChain = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(nint**)native)[3];
+                int hr = setSwapChain(native, swapChain);
+                if (hr < 0) Log.Error($"SetSwapChain failed (hr=0x{hr:x8})");
+            }
+            finally
+            {
+                Marshal.Release(native);
+            }
+        }
+        finally
+        {
+            Marshal.Release(unknown);
+        }
+    }
+
     public void PresentLatestFrame()
     {
-        if (Surface == 0) return;
+        if (Surface == 0 || _panel != null) return;
         SurfaceFrame frame;
         if (Native.ghostty_surface_take_frame(Surface, &frame) == 0) return;
         try
@@ -483,7 +524,8 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     /// to the overlay's controls.
     /// </summary>
     private bool ForTerminal(RoutedEventArgs e) =>
-        ReferenceEquals(e.OriginalSource, this) || ReferenceEquals(e.OriginalSource, _image);
+        ReferenceEquals(e.OriginalSource, this) || ReferenceEquals(e.OriginalSource, _image) ||
+        (_panel != null && ReferenceEquals(e.OriginalSource, _panel));
 
     private void OnKey(KeyRoutedEventArgs e, bool down)
     {

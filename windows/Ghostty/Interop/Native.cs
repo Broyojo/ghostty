@@ -448,6 +448,8 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern SurfaceSize ghostty_surface_size(nint surface);
     [DllImport(Lib)] public static extern byte ghostty_surface_key(nint surface, InputKey key);
     [DllImport(Lib)] public static extern void ghostty_surface_text(nint surface, byte* text, nuint len);
+    /// <summary>The Direct3D renderer's swap chain (IDXGISwapChain1*), or 0 for renderers that hand over frames instead.</summary>
+    [DllImport(Lib)] public static extern nint ghostty_surface_swap_chain(nint surface);
     /// <summary>Paste text, with paste protection. The text must be null-terminated.</summary>
     [DllImport(Lib)] public static extern void ghostty_surface_paste_text(nint surface, byte* text, nuint len);
     [DllImport(Lib)] public static extern void ghostty_surface_ime_point(nint surface, double* x, double* y, double* width, double* height);
