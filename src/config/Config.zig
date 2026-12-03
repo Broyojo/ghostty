@@ -4751,6 +4751,26 @@ fn loadTheme(self: *Config, theme: Theme) !void {
 
 /// Call this once after you are done setting configuration. This
 /// is idempotent but will waste memory if called multiple times.
+/// The default shell on Windows: PowerShell 7 (pwsh) when it's on the PATH,
+/// otherwise Windows PowerShell, which ships with every supported Windows.
+fn defaultWindowsShell(alloc: Allocator) [:0]const u8 {
+    const pwsh = "pwsh.exe";
+    const fallback = "powershell.exe";
+    var environ_map = global.environMap() catch return fallback;
+    defer environ_map.deinit();
+    const found = internal_os.path.expand(
+        global.io(),
+        alloc,
+        &environ_map,
+        pwsh,
+    ) catch return fallback;
+    if (found) |path| {
+        alloc.free(path);
+        return pwsh;
+    }
+    return fallback;
+}
+
 pub fn finalize(self: *Config) !void {
     const alloc = self._arena.?.allocator();
 
@@ -4848,8 +4868,9 @@ pub fn finalize(self: *Config) !void {
             switch (builtin.target.os.tag) {
                 .windows => {
                     if (self.command == null) {
-                        log.warn("no default shell found, will default to using cmd", .{});
-                        self.command = .{ .shell = "cmd.exe" };
+                        const shell = defaultWindowsShell(alloc);
+                        log.info("default shell source=windows value={s}", .{shell});
+                        self.command = .{ .shell = shell };
                     }
 
                     if (wd == .home) {
