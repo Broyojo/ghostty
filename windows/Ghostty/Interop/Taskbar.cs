@@ -1,8 +1,7 @@
 // Taskbar button progress (OSC 9;4 progress reports), like Windows Terminal.
 //
-// ITaskbarList3 is called through its vtable rather than a [ComImport]
-// interface: with WinRT's global ComWrappers registered, casting the RCW to
-// a classic COM interface fails with E_NOINTERFACE.
+// ITaskbarList3 is called through its vtable: there's one object, used for
+// the life of the process, so this is simpler than a COM interop interface.
 using System.Runtime.InteropServices;
 
 namespace Ghostty.Interop;
@@ -10,7 +9,7 @@ namespace Ghostty.Interop;
 internal static unsafe class Taskbar
 {
     private static readonly Guid CLSID_TaskbarList = new("56FDF344-FD6D-11d0-958A-006097C9A090");
-    private static readonly Guid IID_ITaskbarList3 = new("ea1afb91-9e28-4b86-90e9-9e9f8a5eee6f");
+    private static readonly Guid IID_ITaskbarList3 = new("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf");
 
     // vtable slots: IUnknown (0-2), ITaskbarList (3-7), ITaskbarList2 (8),
     // ITaskbarList3 (9-).
@@ -52,9 +51,6 @@ internal static unsafe class Taskbar
         int hr = CoCreateInstance(CLSID_TaskbarList, 0, CLSCTX_INPROC_SERVER, IID_ITaskbarList3, out nint list);
         if (hr < 0 || list == 0 || Call(list, HrInitSlot) < 0)
         {
-            // TODO: explorerframe refuses ITaskbarList3 in this process
-            // (E_NOINTERFACE, while ITaskbarList2 works and a plain C test
-            // program gets ITaskbarList3 fine). Not yet understood.
             Log.Warn($"taskbar progress unavailable (hr=0x{hr:x8})");
             return;
         }
