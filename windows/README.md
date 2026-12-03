@@ -26,6 +26,11 @@ Working:
 - PowerShell 7 (or Windows PowerShell) as the default shell, run through
   Windows Terminal's console host (OpenConsole), which is faster and more
   up to date than the one in Windows
+- Restoring windows, tabs and splits (`window-save-state`): `always`
+  restores them at every start; `default` only after Windows restarts
+  Ghostty following an update or restart
+- Dropping files on a terminal (inserts their paths), pasting files copied in
+  Explorer, a scrollbar
 - Shell integration for PowerShell, loaded automatically: new tabs and
   splits open in the current directory, prompts are marked (jump between
   them, no close confirmation at a prompt), and the title follows the
@@ -37,7 +42,6 @@ Not yet:
   are always acrylic for now
 - Zero-copy GPU presentation: frames are copied from the GPU to the screen
   through the CPU, which costs throughput on big outputs
-- Restoring windows and tabs on restart
 
 ## Building
 
