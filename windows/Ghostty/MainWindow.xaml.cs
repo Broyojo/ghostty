@@ -1,4 +1,5 @@
-// A Ghostty window: a TabView whose tabs each hold one TerminalView.
+// A Ghostty window: a tab strip in the title bar and one TerminalView per
+// tab. The views live in TerminalHost; only the selected one is visible.
 using Ghostty.Interop;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -25,17 +26,27 @@ public sealed partial class MainWindow : Window
     }
 
     internal IEnumerable<TerminalView> Views =>
-        Tabs.TabItems.OfType<TabViewItem>().Select(t => t.Content).OfType<TerminalView>();
+        Tabs.TabItems.OfType<TabViewItem>().Select(t => t.Tag).OfType<TerminalView>();
 
-    private TerminalView? SelectedView => (Tabs.SelectedItem as TabViewItem)?.Content as TerminalView;
+    private TerminalView? SelectedView => (Tabs.SelectedItem as TabViewItem)?.Tag as TerminalView;
+
+    private TabViewItem? ItemFor(TerminalView view) =>
+        Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, view));
 
     // -----------------------------------------------------------------------
     // Tabs
 
     internal void AddTab(nint inheritFrom)
     {
-        var view = new TerminalView(inheritFrom) { Window = this };
-        var item = new TabViewItem { Header = "Ghostty", Content = view };
+        var view = new TerminalView(inheritFrom) { Window = this, Visibility = Visibility.Collapsed };
+        var item = new TabViewItem { Header = "Ghostty", Tag = view };
+        // Clicking a tab focuses its header; hand focus back to the terminal.
+        item.GotFocus += (_, e) =>
+        {
+            if (item.FocusState == FocusState.Pointer && ReferenceEquals(SelectedView, view))
+                view.Focus(FocusState.Programmatic);
+        };
+        TerminalHost.Children.Add(view);
         view.TitleChanged += (_, _) =>
         {
             item.Header = view.Title;
@@ -48,8 +59,9 @@ public sealed partial class MainWindow : Window
 
     internal void RemoveTab(TerminalView view)
     {
-        var item = Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Content, view));
+        var item = ItemFor(view);
         view.Close();
+        TerminalHost.Children.Remove(view);
         if (item != null) Tabs.TabItems.Remove(item);
         if (Tabs.TabItems.Count == 0)
         {
@@ -97,7 +109,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
-        if (args.Tab.Content is not TerminalView view) return;
+        if (args.Tab.Tag is not TerminalView view) return;
         if (view.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(view.Surface) != 0 &&
             !await ConfirmAsync("Close this tab?", "A process is still running in this tab.", "Close"))
             return;
@@ -106,10 +118,12 @@ public sealed partial class MainWindow : Window
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (SelectedView is not { } view) return;
-        Title = view.Title;
-        // Focus once the tab's content is in the tree.
-        DispatcherQueue.TryEnqueue(() => view.Focus(FocusState.Programmatic));
+        var selected = SelectedView;
+        foreach (var v in Views) v.SetVisible(ReferenceEquals(v, selected));
+        if (selected == null) return;
+        Title = selected.Title;
+        // Focus once the view is visible and laid out.
+        DispatcherQueue.TryEnqueue(() => selected.Focus(FocusState.Programmatic));
     }
 
     // -----------------------------------------------------------------------

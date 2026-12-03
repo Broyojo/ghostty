@@ -112,9 +112,17 @@ internal sealed unsafe partial class TerminalView : UserControl
         _image.Source = null;
     }
 
+    /// <summary>Show or hide this view; hidden surfaces stop rendering.</summary>
+    public void SetVisible(bool visible)
+    {
+        Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (Surface != 0) Native.ghostty_surface_set_occlusion(Surface, visible ? (byte)1 : (byte)0);
+    }
+
     private void UpdateSize()
     {
-        if (Surface == 0) return;
+        // Collapsed (background tab) views measure 0x0; keep their last size.
+        if (Surface == 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
         _scale = XamlRoot?.RasterizationScale ?? _scale;
         uint w = (uint)Math.Max(1, Math.Round(ActualWidth * _scale));
         uint h = (uint)Math.Max(1, Math.Round(ActualHeight * _scale));

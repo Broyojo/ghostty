@@ -8,21 +8,33 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <!-- Tabs live in the title bar, like Windows Terminal. -->
-    <TabView
-        x:Name="Tabs"
-        VerticalAlignment="Stretch"
-        HorizontalAlignment="Stretch"
-        TabWidthMode="Equal"
-        CanReorderTabs="True"
-        CanDragTabs="False"
-        IsAddTabButtonVisible="True"
-        AddTabButtonClick="OnAddTabClick"
-        TabCloseRequested="OnTabCloseRequested"
-        SelectionChanged="OnSelectionChanged">
-        <TabView.TabStripFooter>
-            <!-- Drag area; leaves room for the caption buttons. -->
-            <Grid x:Name="DragRegion" Background="Transparent" MinWidth="160" />
-        </TabView.TabStripFooter>
-    </TabView>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--
+          Tabs live in the title bar, like Windows Terminal. The TabView only
+          holds the tab strip; the terminals live in TerminalHost below it, so
+          their keys never route through the TabView's own shortcuts.
+        -->
+        <TabView
+            x:Name="Tabs"
+            Grid.Row="0"
+            TabWidthMode="Equal"
+            CanReorderTabs="True"
+            CanDragTabs="False"
+            IsAddTabButtonVisible="True"
+            AddTabButtonClick="OnAddTabClick"
+            TabCloseRequested="OnTabCloseRequested"
+            SelectionChanged="OnSelectionChanged">
+            <TabView.TabStripFooter>
+                <!-- Drag area; leaves room for the caption buttons. -->
+                <Grid x:Name="DragRegion" Background="Transparent" MinWidth="160" />
+            </TabView.TabStripFooter>
+        </TabView>
+
+        <Grid x:Name="TerminalHost" Grid.Row="1" />
+    </Grid>
 </Window>
