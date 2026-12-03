@@ -26,6 +26,10 @@ Working:
 - PowerShell 7 (or Windows PowerShell) as the default shell, run through
   Windows Terminal's console host (OpenConsole), which is faster and more
   up to date than the one in Windows
+- Shell integration for PowerShell, loaded automatically: new tabs and
+  splits open in the current directory, prompts are marked (jump between
+  them, no close confirmation at a prompt), and the title follows the
+  directory and the running command
 
 Not yet:
 
