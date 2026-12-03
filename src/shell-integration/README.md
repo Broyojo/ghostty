@@ -94,6 +94,29 @@ source /Applications/Ghostty.app/Contents/Resources/ghostty/shell-integration/nu
 use ghostty *
 ```
 
+### PowerShell
+
+Automatic [PowerShell](https://learn.microsoft.com/powershell/) shell
+integration (Windows PowerShell 5.1, `powershell.exe`, and PowerShell 7 and
+later, `pwsh`) works by adding `-NoExit -Command` to the command line with a
+command that runs `powershell/ghostty.ps1` after the user's profile. The
+script is read and run as a script block rather than dot-sourced, because
+PowerShell's execution policy (`Restricted` by default on Windows, or
+`RemoteSigned` for a downloaded Ghostty) would refuse to load it as a file.
+
+The script wraps the `prompt` function and PSReadLine's
+`PSConsoleHostReadLine` to report the working directory and mark prompts,
+input and command output. Command lines that already run something
+(`-Command`, `-File`, a script) aren't integrated.
+
+To load it yourself, add this to your profile (`$PROFILE`):
+
+```powershell
+if ($env:GHOSTTY_RESOURCES_DIR) {
+  . (Join-Path $env:GHOSTTY_RESOURCES_DIR 'shell-integration\powershell\ghostty.ps1')
+}
+```
+
 ### Zsh
 
 Automatic [Zsh](https://www.zsh.org/) integration works by temporarily setting

@@ -16,6 +16,7 @@ pub const Shell = enum {
     elvish,
     fish,
     nushell,
+    powershell,
     zsh,
 };
 
@@ -64,6 +65,12 @@ pub fn setup(
             command,
             resource_dir,
             env,
+        ),
+
+        .powershell => try setupPowershell(
+            alloc_arena,
+            command,
+            resource_dir,
         ),
 
         .zsh => try setupZsh(
@@ -163,6 +170,16 @@ fn detectShell(alloc: Allocator, command: config.Command) !?Shell {
     if (std.mem.eql(u8, "nu", exe)) return .nushell;
     if (std.mem.eql(u8, "zsh", exe)) return .zsh;
 
+    // Windows PowerShell (powershell.exe) and PowerShell 7 (pwsh). On
+    // Windows, names are case-insensitive and may have ".exe".
+    for ([_][]const u8{ "pwsh", "powershell" }) |name| {
+        if (std.mem.eql(u8, name, exe)) return .powershell;
+        if (comptime builtin.target.os.tag == .windows) {
+            const base = if (std.ascii.endsWithIgnoreCase(exe, ".exe")) exe[0 .. exe.len - 4] else exe;
+            if (std.ascii.eqlIgnoreCase(name, base)) return .powershell;
+        }
+    }
+
     return null;
 }
 
@@ -175,7 +192,14 @@ test detectShell {
     try testing.expectEqual(.elvish, try detectShell(alloc, .{ .shell = "elvish" }));
     try testing.expectEqual(.fish, try detectShell(alloc, .{ .shell = "fish" }));
     try testing.expectEqual(.nushell, try detectShell(alloc, .{ .shell = "nu" }));
+    try testing.expectEqual(.powershell, try detectShell(alloc, .{ .shell = "pwsh" }));
+    try testing.expectEqual(.powershell, try detectShell(alloc, .{ .shell = "pwsh -NoLogo" }));
     try testing.expectEqual(.zsh, try detectShell(alloc, .{ .shell = "zsh" }));
+
+    if (comptime builtin.target.os.tag == .windows) {
+        try testing.expectEqual(.powershell, try detectShell(alloc, .{ .shell = "powershell.exe" }));
+        try testing.expectEqual(.powershell, try detectShell(alloc, .{ .direct = &.{"C:\\Program Files\\PowerShell\\7\\PWSH.EXE"} }));
+    }
 
     if (comptime builtin.target.os.tag.isDarwin()) {
         try testing.expect(try detectShell(alloc, .{ .shell = "/bin/bash" }) == null);
@@ -771,6 +795,141 @@ test "xdg: missing resources" {
     try testing.expectEqual(0, env.count());
 }
 
+/// Set up automatic PowerShell integration (Windows PowerShell 5.1 and
+/// PowerShell 7+). PowerShell has no startup hook we can point at from the
+/// environment, so we add `-NoExit -Command <load our script>` to the
+/// command line, which runs our script after the user's profile.
+///
+/// The script is read and run as a script block rather than dot-sourced as
+/// a file: execution policy applies to script files, and the default policy
+/// on Windows (Restricted), or RemoteSigned for a downloaded Ghostty, would
+/// refuse to load it.
+///
+/// Arguments that make PowerShell run something else (-Command, -File, a
+/// script path, ...) mean the session isn't ours to integrate, so we only
+/// keep going for a small set of options we know are harmless.
+fn setupPowershell(
+    alloc: Allocator,
+    command: config.Command,
+    resource_dir: []const u8,
+) !?config.Command {
+    const script_path = try std.fs.path.join(alloc, &.{
+        resource_dir,
+        "shell-integration",
+        "powershell",
+        "ghostty.ps1",
+    });
+    if (std.Io.Dir.openFileAbsolute(global.io(), script_path, .{})) |file| {
+        file.close(global.io());
+    } else |err| {
+        log.warn("unable to open {s}: {}", .{ script_path, err });
+        return null;
+    }
+
+    var args: std.ArrayList([:0]const u8) = .empty;
+    var iter = try command.argIterator(alloc);
+    defer iter.deinit();
+
+    const exe = iter.next() orelse return null;
+    try args.append(alloc, try alloc.dupeSentinel(u8, exe, 0));
+
+    var no_exit = false;
+    while (iter.next()) |arg| {
+        // Options start with - (or / for Windows PowerShell), are
+        // case-insensitive, and may be abbreviated.
+        if (arg.len < 2 or (arg[0] != '-' and arg[0] != '/')) return null;
+        const name = arg[1..];
+
+        const Option = struct { []const u8, enum { flag, value } };
+        const known = [_]Option{
+            .{ "nologo", .flag },
+            .{ "noprofile", .flag },
+            .{ "noexit", .flag },
+            .{ "login", .flag },
+            .{ "mta", .flag },
+            .{ "sta", .flag },
+            .{ "executionpolicy", .value },
+            .{ "workingdirectory", .value },
+            .{ "windowstyle", .value },
+            .{ "settingsfile", .value },
+        };
+        const option: Option = for (known) |option| {
+            // At least two letters, so "-c" (-Command) can't match.
+            if (name.len >= 2 and name.len <= option[0].len and
+                std.ascii.eqlIgnoreCase(name, option[0][0..name.len]))
+                break option;
+        } else return null;
+
+        if (std.mem.eql(u8, option[0], "noexit")) no_exit = true;
+        try args.append(alloc, try alloc.dupeSentinel(u8, arg, 0));
+        if (option[1] == .value) {
+            const value = iter.next() orelse return null;
+            try args.append(alloc, try alloc.dupeSentinel(u8, value, 0));
+        }
+    }
+
+    // Quote the path for PowerShell: single quotes, with any inside doubled.
+    var load: std.Io.Writer.Allocating = .init(alloc);
+    try load.writer.writeAll(". ([scriptblock]::Create([IO.File]::ReadAllText('");
+    for (script_path) |c| {
+        if (c == '\'') try load.writer.writeByte('\'');
+        try load.writer.writeByte(c);
+    }
+    try load.writer.writeAll("')))");
+
+    if (!no_exit) try args.append(alloc, "-NoExit");
+    try args.append(alloc, "-Command");
+    try args.append(alloc, try load.toOwnedSliceSentinel(0));
+
+    return .{ .direct = try args.toOwnedSlice(alloc) };
+}
+
+test "powershell" {
+    const testing = std.testing;
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    var res: TmpResourcesDir = try .init(.powershell);
+    defer res.deinit();
+
+    const command = (try setupPowershell(alloc, .{ .shell = "pwsh -NoLogo" }, res.path)).?;
+    const args = command.direct;
+    try testing.expectEqual(5, args.len);
+    try testing.expectEqualStrings("pwsh", args[0]);
+    try testing.expectEqualStrings("-NoLogo", args[1]);
+    try testing.expectEqualStrings("-NoExit", args[2]);
+    try testing.expectEqualStrings("-Command", args[3]);
+    try testing.expect(std.mem.startsWith(u8, args[4], ". ([scriptblock]::Create("));
+    try testing.expect(std.mem.endsWith(u8, args[4], "ghostty.ps1')))"));
+
+    // Options with values are kept with their values, and -NoExit isn't
+    // repeated.
+    const with_values = (try setupPowershell(
+        alloc,
+        .{ .direct = &.{ "powershell.exe", "-ExecutionPolicy", "RemoteSigned", "-noexit" } },
+        res.path,
+    )).?;
+    try testing.expectEqual(6, with_values.direct.len);
+    try testing.expectEqualStrings("RemoteSigned", with_values.direct[2]);
+    try testing.expectEqualStrings("-Command", with_values.direct[4]);
+
+    // Anything that runs something else isn't integrated.
+    try testing.expect(try setupPowershell(alloc, .{ .shell = "pwsh -Command ls" }, res.path) == null);
+    try testing.expect(try setupPowershell(alloc, .{ .shell = "pwsh -c ls" }, res.path) == null);
+    try testing.expect(try setupPowershell(alloc, .{ .shell = "pwsh -File x.ps1" }, res.path) == null);
+    try testing.expect(try setupPowershell(alloc, .{ .shell = "pwsh x.ps1" }, res.path) == null);
+    try testing.expect(try setupPowershell(alloc, .{ .shell = "pwsh -EncodedCommand AA" }, res.path) == null);
+}
+
+test "powershell: missing script" {
+    const testing = std.testing;
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    try testing.expect(try setupPowershell(arena.allocator(), .{ .shell = "pwsh" }, "/nonexistent") == null);
+}
+
 /// Set up automatic Nushell shell integration. This works by adding our
 /// shell resource directory to the `XDG_DATA_DIRS` environment variable,
 /// which Nushell will use to load `nushell/vendor/autoload/ghostty.nu`.
@@ -1039,6 +1198,10 @@ const TmpResourcesDir = struct {
         switch (shell) {
             .bash => try tmp_dir.dir.writeFile(std.testing.io, .{
                 .sub_path = "shell-integration/bash/ghostty.bash",
+                .data = "",
+            }),
+            .powershell => try tmp_dir.dir.writeFile(std.testing.io, .{
+                .sub_path = "shell-integration/powershell/ghostty.ps1",
                 .data = "",
             }),
             else => {},
