@@ -441,8 +441,48 @@ internal sealed unsafe partial class TerminalView : UserControl
         }
 
         Native.ghostty_surface_mouse_pos(Surface, point.Position.X, point.Position.Y, CurrentMods());
-        Native.ghostty_surface_mouse_button(Surface, state, button, CurrentMods());
+        bool consumed = Native.ghostty_surface_mouse_button(Surface, state, button, CurrentMods()) != 0;
         e.Handled = true;
+
+        // With right-click-action = context-menu, the core selects the word
+        // under the pointer and leaves the press to us for the menu.
+        if (button == MouseButton.Right && state == MouseState.Press && !consumed)
+        {
+            ReleasePointerCapture(e.Pointer);
+            ShowContextMenu(point.Position);
+        }
+    }
+
+    private void ShowContextMenu(Windows.Foundation.Point at)
+    {
+        var menu = new MenuFlyout();
+        void Add(string text, string action, string? glyph = null)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            if (glyph != null) item.Icon = new FontIcon { Glyph = glyph };
+            var shortcut = Native.ShortcutFor(GhosttyRuntime.Config, action);
+            if (shortcut != null) item.KeyboardAcceleratorTextOverride = shortcut;
+            item.Click += (_, _) => Native.BindingAction(Surface, action);
+            menu.Items.Add(item);
+        }
+
+        // Same items as the macOS app's terminal menu.
+        if (Native.ghostty_surface_has_selection(Surface) != 0) Add("Copy", "copy_to_clipboard", "\uE8C8");
+        Add("Paste", "paste_from_clipboard", "\uE77F");
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Split Right", "new_split:right");
+        Add("Split Left", "new_split:left");
+        Add("Split Down", "new_split:down");
+        Add("Split Up", "new_split:up");
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Close Split", "close_surface");
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Reset Terminal", "reset");
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Change Tab Title…", "prompt_tab_title");
+        Add("Change Terminal Title…", "prompt_surface_title");
+
+        menu.ShowAt(this, at);
     }
 
     private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
