@@ -1,0 +1,70 @@
+# Builds the Windows app (windows/Ghostty) on GitHub-hosted runners.
+# Fork only: upstream's workflows run on its own Namespace runners.
+name: Windows App
+
+on:
+  push:
+    branches: [windows]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libghostty:
+    name: libghostty (x86_64-windows-gnu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build libghostty for Windows
+        run: |
+          zig build \
+            -Dapp-runtime=none \
+            -Dtarget=x86_64-windows-gnu \
+            -Doptimize=ReleaseFast
+
+      - name: Drop themes Windows can't name
+        # A few theme names contain ":", which isn't allowed in Windows
+        # file names.
+        run: find zig-out/share/ghostty/themes -name '*:*' -print -delete
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libghostty-windows
+          path: |
+            zig-out/lib/ghostty.dll
+            zig-out/include
+            zig-out/share/terminfo/ghostty.terminfo
+            zig-out/share/ghostty/themes
+            zig-out/share/ghostty/shell-integration
+
+  app:
+    name: Ghostty for Windows (x64)
+    needs: libghostty
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: libghostty-windows
+          path: zig-out
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish
+        run: dotnet publish windows/Ghostty/Ghostty.csproj -c Release -o publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ghostty-windows-x64
+          path: publish

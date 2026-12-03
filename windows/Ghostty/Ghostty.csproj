@@ -23,6 +23,8 @@
     <!-- Unpackaged, with the Windows App SDK runtime bundled next to the exe. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Release builds carry the .NET runtime too, so nothing needs installing. -->
+    <SelfContained Condition="'$(Configuration)' == 'Release'">true</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
