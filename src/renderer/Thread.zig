@@ -19,6 +19,35 @@ const log = std.log.scoped(.renderer_thread);
 
 const CURSOR_BLINK_INTERVAL = 600;
 
+const is_windows = builtin.target.os.tag == .windows;
+
+const RenderThrottle = struct {
+    timer: xev.Timer = undefined,
+    c: xev.Completion = .{},
+    /// A render is scheduled; changes until then are picked up by it.
+    pending: bool = false,
+    /// When the last render happened. (Not the xev loop's clock: on
+    /// Windows its now() is in nanoseconds, unlike other backends.)
+    last: ?std.Io.Timestamp = null,
+    /// The minimum time between renders: one display refresh.
+    interval_ms: i64 = 16,
+
+    extern "user32" fn GetDC(hwnd: ?*anyopaque) callconv(.winapi) ?*anyopaque;
+    extern "user32" fn ReleaseDC(hwnd: ?*anyopaque, hdc: *anyopaque) callconv(.winapi) c_int;
+    extern "gdi32" fn GetDeviceCaps(hdc: *anyopaque, index: c_int) callconv(.winapi) c_int;
+
+    /// One refresh of the primary display, in milliseconds.
+    fn refreshInterval() i64 {
+        const VREFRESH = 116;
+        const hdc = GetDC(null) orelse return 16;
+        defer _ = ReleaseDC(null, hdc);
+        // 0 or 1 mean "the hardware default"; assume 60 Hz.
+        const hz = GetDeviceCaps(hdc, VREFRESH);
+        if (hz <= 1) return 16;
+        return @max(1, @divFloor(1000, @as(i64, std.math.clamp(hz, 30, 500))));
+    }
+};
+
 /// Whether calls to `drawFrame` must be done from the app thread.
 ///
 /// The type used for sending messages to the IO thread. For now this is
@@ -52,6 +81,14 @@ render_c_cancel: xev.Completion = .{},
 /// The kind of work the currently scheduled animation wake needs,
 /// stored when the timer is armed.
 animation_wake: rendererpkg.Renderer.AnimationWake.Kind = .draw,
+
+/// Windows only: nothing paces our rendering to the display (macOS has
+/// its display link, GTK its frame clock), so a stream of output would
+/// render hundreds of frames a second, more than the display can show,
+/// each one taking the terminal lock. Renders are spaced at least one
+/// display refresh apart: the first in a while happens immediately (no
+/// added typing latency), later ones wait for the next interval.
+throttle: if (is_windows) RenderThrottle else void = if (is_windows) .{} else {},
 
 /// This async is used to force a draw immediately. This does not
 /// coalesce like the wakeup does.
@@ -140,6 +177,14 @@ pub fn init(
     var draw_now = try xev.Async.init();
     errdefer draw_now.deinit();
 
+    var throttle: if (is_windows) RenderThrottle else void = if (is_windows) .{} else {};
+    if (comptime is_windows) {
+        throttle.timer = try xev.Timer.init();
+        throttle.interval_ms = RenderThrottle.refreshInterval();
+        log.debug("rendering at most every {d}ms", .{throttle.interval_ms});
+    }
+    errdefer if (comptime is_windows) throttle.timer.deinit();
+
     // Setup a timer for blinking the cursor
     var cursor_timer = try xev.Timer.init();
     errdefer cursor_timer.deinit();
@@ -156,6 +201,7 @@ pub fn init(
         .stop = stop_h,
         .render_h = render_h,
         .draw_now = draw_now,
+        .throttle = throttle,
         .cursor_h = cursor_timer,
         .surface = surface,
         .renderer = renderer_impl,
@@ -179,6 +225,7 @@ pub fn deinit(self: *Thread) void {
     self.wakeup.deinit();
     self.render_h.deinit();
     self.draw_now.deinit();
+    if (comptime is_windows) self.throttle.timer.deinit();
     self.cursor_h.deinit();
     if (comptime terminalpkg.compression_enabled)
         self.compression.deinit();
@@ -489,8 +536,8 @@ fn wakeupCallback(
     t.drainMailbox() catch |err|
         log.err("error draining mailbox err={}", .{err});
 
-    // Render immediately
-    _ = renderCallback(t, undefined, undefined, {});
+    // Render immediately (on Windows, at most once per display refresh).
+    if (comptime is_windows) t.renderThrottled() else _ = renderCallback(t, undefined, undefined, {});
 
     // PageList mutations maintain their own compression dirty state. Checking
     // it here covers output, resize, and viewport scrolling uniformly.
@@ -514,6 +561,45 @@ fn wakeupCallback(
     // );
 
     return .rearm;
+}
+
+/// Render now if the last render was at least a display refresh ago,
+/// otherwise once that much time has passed. Windows only.
+fn renderThrottled(self: *Thread) void {
+    if (self.throttle.pending) return;
+    const now: std.Io.Timestamp = .now(global.io(), .awake);
+    const since: i64 = if (self.throttle.last) |last|
+        @intCast(@divTrunc(last.durationTo(now).nanoseconds, std.time.ns_per_ms))
+    else
+        std.math.maxInt(i64);
+    if (since >= self.throttle.interval_ms or since < 0) {
+        self.throttle.last = now;
+        _ = renderCallback(self, undefined, undefined, {});
+        return;
+    }
+    self.throttle.pending = true;
+    self.throttle.timer.run(
+        &self.loop,
+        &self.throttle.c,
+        @intCast(self.throttle.interval_ms - since),
+        Thread,
+        self,
+        throttleCallback,
+    );
+}
+
+fn throttleCallback(
+    self_: ?*Thread,
+    _: *xev.Loop,
+    _: *xev.Completion,
+    r: xev.Timer.RunError!void,
+) xev.CallbackAction {
+    _ = r catch return .disarm;
+    const t = self_.?;
+    t.throttle.pending = false;
+    t.throttle.last = .now(global.io(), .awake);
+    _ = renderCallback(t, undefined, undefined, {});
+    return .disarm;
 }
 
 fn drawNowCallback(
