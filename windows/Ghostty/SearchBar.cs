@@ -50,17 +50,12 @@ internal sealed partial class SearchBar : Grid
         row.Children.Add(IconButton("", "Previous match (Shift+Enter)", () => Navigate(next: false)));
         row.Children.Add(IconButton("", "Next match (Enter)", () => Navigate(next: true)));
         row.Children.Add(IconButton("", "Close (Esc)", () => Close(endSearch: true)));
-        Children.Add(new Border
-        {
-            Child = row,
-            Padding = new Thickness(6),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Background = (Brush)Application.Current.Resources["AcrylicInAppFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["SurfaceStrokeColorFlyoutBrush"],
-            Shadow = new ThemeShadow(),
-            Translation = new System.Numerics.Vector3(0, 0, 16),
-        });
+        var card = Themed.Card();
+        card.Child = row;
+        card.Padding = new Thickness(6);
+        card.Shadow = new ThemeShadow();
+        card.Translation = new System.Numerics.Vector3(0, 0, 16);
+        Children.Add(card);
 
         _box.TextChanged += (_, _) => OnNeedleChanged();
         _box.PreviewKeyDown += OnKey;

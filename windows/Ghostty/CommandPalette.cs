@@ -56,21 +56,15 @@ internal sealed partial class CommandPalette : Grid
         var panel = new StackPanel();
         panel.Children.Add(_query);
         panel.Children.Add(_list);
-        var card = new Border
-        {
-            Child = panel,
-            Width = 560,
-            Margin = new Thickness(0, 40, 0, 0),
-            Padding = new Thickness(4),
-            CornerRadius = new CornerRadius(8),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            BorderThickness = new Thickness(1),
-            Background = (Brush)Application.Current.Resources["AcrylicInAppFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["SurfaceStrokeColorFlyoutBrush"],
-            Shadow = new ThemeShadow(),
-            Translation = new System.Numerics.Vector3(0, 0, 32),
-        };
+        var card = Themed.Card();
+        card.Child = panel;
+        card.Width = 560;
+        card.Margin = new Thickness(0, 40, 0, 0);
+        card.Padding = new Thickness(4);
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Top;
+        card.Shadow = new ThemeShadow();
+        card.Translation = new System.Numerics.Vector3(0, 0, 32);
         Children.Add(card);
 
         _query.TextChanged += (_, _) => Refilter();

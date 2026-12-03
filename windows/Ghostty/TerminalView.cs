@@ -67,18 +67,15 @@ internal sealed unsafe partial class TerminalView : UserControl
         var root = new Grid();
         root.Children.Add(_image);
         root.Children.Add(_dim);
-        _link = new Border
-        {
-            Child = _linkText,
-            Padding = new Thickness(6, 2, 6, 2),
-            CornerRadius = new CornerRadius(0, 4, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            MaxWidth = 600,
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumBrush"],
-        };
+        _link = Themed.Chip();
+        _link.Child = _linkText;
+        _link.Padding = new Thickness(6, 2, 6, 2);
+        _link.CornerRadius = new CornerRadius(0, 4, 0, 0);
+        _link.HorizontalAlignment = HorizontalAlignment.Left;
+        _link.VerticalAlignment = VerticalAlignment.Bottom;
+        _link.MaxWidth = 600;
+        _link.IsHitTestVisible = false;
+        _link.Visibility = Visibility.Collapsed;
         root.Children.Add(_link);
         _search = new SearchBar(this);
         root.Children.Add(_search);
