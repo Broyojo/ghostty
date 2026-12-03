@@ -42,6 +42,21 @@ Not yet:
 - Zero-copy GPU presentation: frames are copied from the GPU to the screen
   through the CPU, which costs throughput on big outputs
 
+## Installing
+
+Download `GhosttyWindows-*-Setup.exe` from this fork's
+[Releases](https://github.com/Broyojo/ghostty/releases) and run it. It installs
+for your user only (no administrator rights needed), adds Ghostty to the Start
+menu, and keeps it up to date: see `auto-update` and `auto-update-channel` in
+the [config docs](https://ghostty.org/docs/config). The `Portable` zip runs
+from any folder instead, without updates.
+
+The downloads aren't code-signed yet, so Windows SmartScreen warns before the
+first run: choose **More info**, then **Run anyway**.
+
+Releases come in two channels: tagged versions (stable), and `windows-tip`,
+rebuilt from every change to the `windows` branch.
+
 ## Building
 
 You need [Zig](https://ziglang.org) 0.17.x (on any OS) and the
