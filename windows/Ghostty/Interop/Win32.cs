@@ -1,0 +1,100 @@
+// The few Win32 calls the app needs directly: keyboard layout translation
+// (text for a key press) and the synchronous clipboard.
+using System.Runtime.InteropServices;
+
+namespace Ghostty.Interop;
+
+internal static unsafe class Win32
+{
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")] public static extern int GetKeyboardState(byte* state);
+    [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
+    [DllImport("user32.dll")] public static extern nint GetKeyboardLayout(uint threadId);
+    [DllImport("user32.dll")]
+    public static extern int ToUnicodeEx(uint vk, uint scanCode, byte* keyState, char* buf, int bufLen, uint flags, nint layout);
+
+    [DllImport("user32.dll")] private static extern int OpenClipboard(nint owner);
+    [DllImport("user32.dll")] private static extern int CloseClipboard();
+    [DllImport("user32.dll")] private static extern int EmptyClipboard();
+    [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);
+    [DllImport("user32.dll")] private static extern nint SetClipboardData(uint format, nint mem);
+    [DllImport("kernel32.dll")] private static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")] private static extern nint GlobalFree(nint mem);
+    [DllImport("kernel32.dll")] private static extern void* GlobalLock(nint mem);
+    [DllImport("kernel32.dll")] private static extern int GlobalUnlock(nint mem);
+
+    private const uint CF_UNICODETEXT = 13;
+    private const uint GMEM_MOVEABLE = 0x0002;
+
+    public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_CAPITAL = 0x14;
+    public const int VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_NUMLOCK = 0x90;
+    public const int VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1, VK_LCONTROL = 0xA2, VK_RCONTROL = 0xA3;
+    public const int VK_LMENU = 0xA4, VK_RMENU = 0xA5;
+    public const int VK_PACKET = 0xE7, VK_PROCESSKEY = 0xE5;
+
+    public static bool IsDown(int vk) => (GetKeyState(vk) & 0x8000) != 0;
+    public static bool IsToggled(int vk) => (GetKeyState(vk) & 1) != 0;
+
+    /// <summary>
+    /// The text a key produces with the given keyboard state, without
+    /// changing the system's dead-key state (flag 4). Returns null for keys
+    /// that produce no text and for dead keys.
+    /// </summary>
+    public static string? KeyText(uint vk, uint scanCode, byte* state)
+    {
+        char* buf = stackalloc char[8];
+        int n = ToUnicodeEx(vk, scanCode, state, buf, 8, 4, GetKeyboardLayout(0));
+        return n > 0 ? new string(buf, 0, n) : null;
+    }
+
+    public static string? GetClipboardText(nint owner)
+    {
+        // Another process can hold the clipboard briefly; retry a little.
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            if (OpenClipboard(owner) != 0) break;
+            if (attempt == 9) return null;
+            Thread.Sleep(10);
+        }
+        try
+        {
+            nint h = GetClipboardData(CF_UNICODETEXT);
+            if (h == 0) return null;
+            char* p = (char*)GlobalLock(h);
+            if (p == null) return null;
+            try { return new string(p); }
+            finally { GlobalUnlock(h); }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    public static bool SetClipboardText(nint owner, string text)
+    {
+        nuint bytes = (nuint)((text.Length + 1) * sizeof(char));
+        nint mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (mem == 0) return false;
+        char* dst = (char*)GlobalLock(mem);
+        fixed (char* src = text)
+        {
+            Buffer.MemoryCopy(src, dst, (long)bytes, text.Length * sizeof(char));
+        }
+        dst[text.Length] = '\0';
+        GlobalUnlock(mem);
+
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            if (OpenClipboard(owner) != 0) break;
+            if (attempt == 9) { GlobalFree(mem); return false; }
+            Thread.Sleep(10);
+        }
+        try
+        {
+            EmptyClipboard();
+            if (SetClipboardData(CF_UNICODETEXT, mem) == 0) { GlobalFree(mem); return false; }
+            return true; // The clipboard owns mem now.
+        }
+        finally { CloseClipboard(); }
+    }
+}

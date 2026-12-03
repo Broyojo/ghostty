@@ -1,0 +1,341 @@
+// A terminal: one libghostty surface shown in a WinUI control.
+//
+// libghostty renders offscreen; on GHOSTTY_ACTION_RENDER we take the frame
+// (premultiplied BGRA, top row first) and copy it into a WriteableBitmap
+// sized in physical pixels, so text is drawn 1:1 at any display scale.
+// Keyboard, text, pointer, focus, size and scale go back to the surface.
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Ghostty.Interop;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.System;
+
+namespace Ghostty;
+
+internal sealed unsafe partial class TerminalView : UserControl
+{
+    public nint Surface { get; private set; }
+    public MainWindow? Window { get; set; }
+    public string Title { get; private set; } = "Ghostty";
+    public event EventHandler? TitleChanged;
+
+    private readonly Image _image = new()
+    {
+        Stretch = Stretch.Fill,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
+    private WriteableBitmap? _bitmap;
+    private GCHandle _self;
+    private readonly nint _inheritFrom;
+    private double _scale = 1.0;
+    private char _pendingHighSurrogate;
+
+    public TerminalView(nint inheritFrom)
+    {
+        _inheritFrom = inheritFrom;
+        Content = _image;
+        IsTabStop = true;
+        UseSystemFocusVisuals = false;
+        // Hit-testing needs a background; the terminal paints over it.
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Black);
+
+        Loaded += OnLoaded;
+        SizeChanged += (_, _) => UpdateSize();
+        GotFocus += (_, _) => { if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 1); };
+        LostFocus += (_, _) => { if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0); };
+
+        PreviewKeyDown += (_, e) => OnKey(e, down: true);
+        PreviewKeyUp += (_, e) => OnKey(e, down: false);
+        CharacterReceived += OnCharacterReceived;
+
+        PointerMoved += OnPointerMoved;
+        PointerPressed += OnPointerButton;
+        PointerReleased += OnPointerButton;
+        PointerWheelChanged += OnPointerWheel;
+    }
+
+    public static TerminalView? FromUserdata(void* userdata)
+    {
+        if (userdata == null) return null;
+        return GCHandle.FromIntPtr((nint)userdata).Target as TerminalView;
+    }
+
+    public static TerminalView? FromSurface(nint surface) =>
+        surface == 0 ? null : FromUserdata(Native.ghostty_surface_userdata(surface));
+
+    // -----------------------------------------------------------------------
+    // Lifecycle
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (Surface != 0 || Window == null) return;
+
+        _scale = XamlRoot?.RasterizationScale ?? 1.0;
+        XamlRoot!.Changed += (_, _) => UpdateSize();
+
+        _self = GCHandle.Alloc(this, GCHandleType.Normal);
+        var config = _inheritFrom != 0
+            ? Native.ghostty_surface_inherited_config(_inheritFrom, SurfaceContext.Tab)
+            : Native.ghostty_surface_config_new();
+        config.PlatformTag = PlatformTag.Windows;
+        config.Platform = Window.Hwnd;
+        config.Userdata = (void*)GCHandle.ToIntPtr(_self);
+        config.ScaleFactor = _scale;
+        config.Context = _inheritFrom != 0 ? SurfaceContext.Tab : SurfaceContext.Window;
+
+        Surface = Native.ghostty_surface_new(GhosttyRuntime.App, &config);
+        if (Surface == 0)
+        {
+            _self.Free();
+            Log.Error("ghostty_surface_new failed");
+            return;
+        }
+
+        UpdateSize();
+        Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Free the surface. Safe to call more than once.</summary>
+    public void Close()
+    {
+        if (Surface == 0) return;
+        Native.ghostty_surface_free(Surface);
+        Surface = 0;
+        if (_self.IsAllocated) _self.Free();
+        _bitmap = null;
+        _image.Source = null;
+    }
+
+    private void UpdateSize()
+    {
+        if (Surface == 0) return;
+        _scale = XamlRoot?.RasterizationScale ?? _scale;
+        uint w = (uint)Math.Max(1, Math.Round(ActualWidth * _scale));
+        uint h = (uint)Math.Max(1, Math.Round(ActualHeight * _scale));
+        Native.ghostty_surface_set_content_scale(Surface, _scale, _scale);
+        Native.ghostty_surface_set_size(Surface, w, h);
+    }
+
+    // -----------------------------------------------------------------------
+    // Rendering
+
+    public void PresentLatestFrame()
+    {
+        if (Surface == 0) return;
+        SurfaceFrame frame;
+        if (Native.ghostty_surface_take_frame(Surface, &frame) == 0) return;
+        try
+        {
+            int w = (int)frame.Width, h = (int)frame.Height;
+            if (_bitmap == null || _bitmap.PixelWidth != w || _bitmap.PixelHeight != h)
+            {
+                _bitmap = new WriteableBitmap(w, h);
+                _image.Source = _bitmap;
+            }
+            using (var stream = _bitmap.PixelBuffer.AsStream())
+            {
+                stream.Write(new ReadOnlySpan<byte>(frame.Pixels, w * h * 4));
+            }
+            _bitmap.Invalidate();
+            _image.Width = w / _scale;
+            _image.Height = h / _scale;
+        }
+        finally
+        {
+            Native.ghostty_surface_frame_free(&frame);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Titles, cursor, dialogs
+
+    public void SetTitle(string title)
+    {
+        Title = title.Length == 0 ? "Ghostty" : title;
+        TitleChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetMouseShape(MouseShape shape)
+    {
+        var s = shape switch
+        {
+            MouseShape.Text or MouseShape.VerticalText => InputSystemCursorShape.IBeam,
+            MouseShape.Pointer or MouseShape.Alias => InputSystemCursorShape.Hand,
+            MouseShape.Wait => InputSystemCursorShape.Wait,
+            MouseShape.Progress => InputSystemCursorShape.AppStarting,
+            MouseShape.Crosshair or MouseShape.Cell => InputSystemCursorShape.Cross,
+            MouseShape.Help => InputSystemCursorShape.Help,
+            MouseShape.NotAllowed or MouseShape.NoDrop => InputSystemCursorShape.UniversalNo,
+            MouseShape.Move or MouseShape.AllScroll or MouseShape.Grab or MouseShape.Grabbing => InputSystemCursorShape.SizeAll,
+            MouseShape.EwResize or MouseShape.ColResize or MouseShape.EResize or MouseShape.WResize => InputSystemCursorShape.SizeWestEast,
+            MouseShape.NsResize or MouseShape.RowResize or MouseShape.NResize or MouseShape.SResize => InputSystemCursorShape.SizeNorthSouth,
+            MouseShape.NeswResize or MouseShape.NeResize or MouseShape.SwResize => InputSystemCursorShape.SizeNortheastSouthwest,
+            MouseShape.NwseResize or MouseShape.NwResize or MouseShape.SeResize => InputSystemCursorShape.SizeNorthwestSoutheast,
+            _ => InputSystemCursorShape.Arrow,
+        };
+        ProtectedCursor = InputSystemCursor.Create(s);
+    }
+
+    public void SetMouseVisible(bool visible)
+    {
+        // TODO: hide the pointer while typing (mouse-hide-while-typing).
+        // WinUI has no hidden system cursor; it needs a blank custom cursor.
+    }
+
+    // -----------------------------------------------------------------------
+    // Keyboard
+
+    private static Mods CurrentMods()
+    {
+        var m = Mods.None;
+        if (Win32.IsDown(Win32.VK_SHIFT)) m |= Mods.Shift;
+        if (Win32.IsDown(Win32.VK_CONTROL)) m |= Mods.Ctrl;
+        if (Win32.IsDown(Win32.VK_MENU)) m |= Mods.Alt;
+        if (Win32.IsDown(Win32.VK_LWIN) || Win32.IsDown(Win32.VK_RWIN)) m |= Mods.Super;
+        if (Win32.IsToggled(Win32.VK_CAPITAL)) m |= Mods.Caps;
+        if (Win32.IsToggled(Win32.VK_NUMLOCK)) m |= Mods.Num;
+        if (Win32.IsDown(Win32.VK_RSHIFT)) m |= Mods.ShiftRight;
+        if (Win32.IsDown(Win32.VK_RCONTROL)) m |= Mods.CtrlRight;
+        if (Win32.IsDown(Win32.VK_RMENU)) m |= Mods.AltRight;
+        if (Win32.IsDown(Win32.VK_RWIN)) m |= Mods.SuperRight;
+        return m;
+    }
+
+    private void OnKey(KeyRoutedEventArgs e, bool down)
+    {
+        if (Surface == 0) return;
+        int vk = (int)e.Key;
+
+        // Text from IMEs and synthesized Unicode input arrives as
+        // VK_PACKET/VK_PROCESSKEY and is delivered via CharacterReceived.
+        if (vk == Win32.VK_PACKET || vk == Win32.VK_PROCESSKEY) return;
+
+        var status = e.KeyStatus;
+        var key = new InputKey
+        {
+            Action = !down ? InputAction.Release : status.WasKeyDown ? InputAction.Repeat : InputAction.Press,
+            Mods = CurrentMods(),
+            // libghostty's Windows keycodes are scancodes, with 0xE0 for
+            // extended keys (see src/input/keycodes.zig).
+            Keycode = status.IsExtendedKey ? 0xE000u | status.ScanCode : status.ScanCode,
+        };
+
+        byte* textUtf8 = stackalloc byte[32];
+        if (down)
+        {
+            byte* state = stackalloc byte[256];
+            Win32.GetKeyboardState(state);
+
+            // Ghostty encodes control sequences itself from the key and
+            // mods, so compute the text as if Ctrl were up, except for
+            // AltGr (Ctrl+Alt), which layouts use to type characters.
+            bool altGr = (key.Mods & Mods.Ctrl) != 0 && (key.Mods & Mods.Alt) != 0;
+            if (!altGr)
+            {
+                state[Win32.VK_CONTROL] = 0;
+                state[Win32.VK_LCONTROL] = 0;
+                state[Win32.VK_RCONTROL] = 0;
+            }
+            var text = Win32.KeyText((uint)vk, status.ScanCode, state);
+            if (text != null && text[0] >= 0x20 && text[0] != 0x7f)
+            {
+                int n = System.Text.Encoding.UTF8.GetBytes(text, new Span<byte>(textUtf8, 31));
+                textUtf8[n] = 0;
+                key.Text = textUtf8;
+                // Shift (and AltGr) were used to produce the text.
+                key.ConsumedMods = key.Mods & (altGr ? Mods.Shift | Mods.Ctrl | Mods.Alt : Mods.Shift);
+            }
+
+            // The codepoint with no modifiers, used to match keybindings.
+            byte* empty = stackalloc byte[256];
+            var unshifted = Win32.KeyText((uint)vk, status.ScanCode, empty);
+            if (unshifted is { Length: 1 }) key.UnshiftedCodepoint = unshifted[0];
+        }
+
+        Native.ghostty_surface_key(Surface, key);
+
+        // The terminal consumes every key, including Tab and arrows, except
+        // Alt+F4, which closes the window as usual.
+        e.Handled = !(down && vk == (int)VirtualKey.F4 && (key.Mods & Mods.Alt) != 0);
+    }
+
+    private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    {
+        // Regular keys produce their text in OnKey. Only text with no key
+        // press behind it (IME commits, VK_PACKET input) is sent here, and
+        // such input never has a WM_KEYDOWN with a real key code.
+        if (Surface == 0 || e.KeyStatus.ScanCode != 0) return;
+
+        char c = e.Character;
+        if (char.IsHighSurrogate(c)) { _pendingHighSurrogate = c; e.Handled = true; return; }
+        string s = _pendingHighSurrogate != 0 && char.IsLowSurrogate(c)
+            ? new string(new[] { _pendingHighSurrogate, c })
+            : c.ToString();
+        _pendingHighSurrogate = '\0';
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(s);
+        fixed (byte* p = bytes) Native.ghostty_surface_text(Surface, p, (nuint)bytes.Length);
+        e.Handled = true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Pointer
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (Surface == 0) return;
+        var p = e.GetCurrentPoint(this).Position;
+        Native.ghostty_surface_mouse_pos(Surface, p.X, p.Y, CurrentMods());
+    }
+
+    private void OnPointerButton(object sender, PointerRoutedEventArgs e)
+    {
+        if (Surface == 0) return;
+        var point = e.GetCurrentPoint(this);
+        var (button, state) = point.Properties.PointerUpdateKind switch
+        {
+            PointerUpdateKind.LeftButtonPressed => (MouseButton.Left, MouseState.Press),
+            PointerUpdateKind.LeftButtonReleased => (MouseButton.Left, MouseState.Release),
+            PointerUpdateKind.RightButtonPressed => (MouseButton.Right, MouseState.Press),
+            PointerUpdateKind.RightButtonReleased => (MouseButton.Right, MouseState.Release),
+            PointerUpdateKind.MiddleButtonPressed => (MouseButton.Middle, MouseState.Press),
+            PointerUpdateKind.MiddleButtonReleased => (MouseButton.Middle, MouseState.Release),
+            PointerUpdateKind.XButton1Pressed => (MouseButton.Four, MouseState.Press),
+            PointerUpdateKind.XButton1Released => (MouseButton.Four, MouseState.Release),
+            PointerUpdateKind.XButton2Pressed => (MouseButton.Five, MouseState.Press),
+            PointerUpdateKind.XButton2Released => (MouseButton.Five, MouseState.Release),
+            _ => (MouseButton.Unknown, MouseState.Release),
+        };
+        if (button == MouseButton.Unknown) return;
+
+        if (state == MouseState.Press)
+        {
+            Focus(FocusState.Pointer);
+            CapturePointer(e.Pointer);
+        }
+        else
+        {
+            ReleasePointerCapture(e.Pointer);
+        }
+
+        Native.ghostty_surface_mouse_pos(Surface, point.Position.X, point.Position.Y, CurrentMods());
+        Native.ghostty_surface_mouse_button(Surface, state, button, CurrentMods());
+        e.Handled = true;
+    }
+
+    private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (Surface == 0) return;
+        var props = e.GetCurrentPoint(this).Properties;
+        double delta = props.MouseWheelDelta / 120.0;
+        if (props.IsHorizontalMouseWheel) Native.ghostty_surface_mouse_scroll(Surface, -delta, 0, 0);
+        else Native.ghostty_surface_mouse_scroll(Surface, 0, delta, 0);
+        e.Handled = true;
+    }
+}

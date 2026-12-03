@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Ghostty for Windows: a WinUI 3 app around libghostty (ghostty.dll), the
+    same way the macOS app wraps it from Swift. Build libghostty first:
+
+      zig build -Dapp-runtime=none -Dtarget=x86_64-windows-gnu -Demit-macos-app=false
+
+    then `dotnet build` here. The native DLL is copied from GhosttyLibDir.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Ghostty</RootNamespace>
+    <!-- Not "ghostty": the managed ghostty.dll would collide with libghostty's. -->
+    <AssemblyName>GhosttyWindows</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <!-- Unpackaged, with the Windows App SDK runtime bundled next to the exe. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <!-- Program.cs starts the UI thread itself, with a bigger stack. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <GhosttyLibDir Condition="'$(GhosttyLibDir)' == ''">$(MSBuildThisFileDirectory)..\..\zig-out\lib</GhosttyLibDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(GhosttyLibDir)\ghostty.dll" Link="ghostty.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

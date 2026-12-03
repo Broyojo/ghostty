@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Ghostty.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <!-- Tabs live in the title bar, like Windows Terminal. -->
+    <TabView
+        x:Name="Tabs"
+        VerticalAlignment="Stretch"
+        HorizontalAlignment="Stretch"
+        TabWidthMode="Equal"
+        CanReorderTabs="True"
+        CanDragTabs="False"
+        IsAddTabButtonVisible="True"
+        AddTabButtonClick="OnAddTabClick"
+        TabCloseRequested="OnTabCloseRequested"
+        SelectionChanged="OnSelectionChanged">
+        <TabView.TabStripFooter>
+            <!-- Drag area; leaves room for the caption buttons. -->
+            <Grid x:Name="DragRegion" Background="Transparent" MinWidth="160" />
+        </TabView.TabStripFooter>
+    </TabView>
+</Window>
