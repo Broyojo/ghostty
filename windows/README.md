@@ -32,6 +32,9 @@ Working:
   Ghostty following an update or restart
 - Dropping files on a terminal (inserts their paths), pasting files copied in
   Explorer, a scrollbar
+- A shell menu next to the new-tab button, like Windows Terminal's: PowerShell,
+  Command Prompt, Git Bash and each WSL distribution, also in the command
+  palette as "New Tab: …"; splits run the same shell as the pane they split
 - Shell integration for PowerShell, loaded automatically: new tabs and
   splits open in the current directory, prompts are marked (jump between
   them, no close confirmation at a prompt), and the title follows the
@@ -88,7 +91,10 @@ The app is in each run's `Ghostty-windows-x64` artifact.
 
 ## Configuration
 
-Ghostty reads its config from `%LOCALAPPDATA%\ghostty\config.ghostty`. Every
+Ghostty reads its config from `%LOCALAPPDATA%\ghostty\config.ghostty`. The
+shell is PowerShell unless `command` says otherwise, for example
+`command = wsl.exe ~` or `command = "C:\Program Files\Git\bin\bash.exe" --login -i`
+(quote paths with spaces). Every
 option is documented at [ghostty.org/docs/config](https://ghostty.org/docs/config);
 keybindings use Ctrl+Shift where macOS uses Cmd.
 
