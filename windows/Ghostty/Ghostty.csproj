@@ -29,6 +29,7 @@
     <!-- Program.cs starts the UI thread itself, with a bigger stack. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <GhosttyLibDir Condition="'$(GhosttyLibDir)' == ''">$(MSBuildThisFileDirectory)..\..\zig-out\lib</GhosttyLibDir>
+    <GhosttyShareDir Condition="'$(GhosttyShareDir)' == ''">$(MSBuildThisFileDirectory)..\..\zig-out\share</GhosttyShareDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,5 +39,13 @@
 
   <ItemGroup>
     <None Include="$(GhosttyLibDir)\ghostty.dll" Link="ghostty.dll" CopyToOutputDirectory="PreserveNewest" />
+    <!--
+      Resources (themes, shell integration). libghostty finds them by
+      walking up from the exe to share\terminfo\ghostty.terminfo, then uses
+      share\ghostty.
+    -->
+    <None Include="$(GhosttyShareDir)\terminfo\ghostty.terminfo" Link="share\terminfo\ghostty.terminfo" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(GhosttyShareDir)\ghostty\themes\**" Link="share\ghostty\themes\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(GhosttyShareDir)\ghostty\shell-integration\**" Link="share\ghostty\shell-integration\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
