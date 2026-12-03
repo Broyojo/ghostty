@@ -14,16 +14,35 @@ public sealed partial class MainWindow : Window
     private bool _closeConfirmed;
     private readonly CommandPalette _palette = new();
 
-    public MainWindow()
+    /// <summary>The quick terminal's window: borderless, on top, no taskbar button.</summary>
+    public bool IsQuick { get; }
+
+    public MainWindow(bool quick = false)
     {
         InitializeComponent();
+        IsQuick = quick;
         Hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Title = "Ghostty";
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(DragRegion);
-        StyleCaptionButtons();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
-        PlaceInitially();
+        if (quick)
+        {
+            var presenter = OverlappedPresenter.Create();
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsAlwaysOnTop = true;
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            AppWindow.SetPresenter(presenter);
+            AppWindow.IsShownInSwitchers = false;
+            Tabs.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(DragRegion);
+            StyleCaptionButtons();
+            PlaceInitially();
+        }
         Grid.SetRow(_palette, 1);
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
@@ -66,6 +85,16 @@ public sealed partial class MainWindow : Window
         TerminalHost.Children.Add(panel);
         Tabs.TabItems.Add(item);
         Tabs.SelectedItem = item;
+        UpdateTabStrip();
+        // A TabView that has never been shown (the quick terminal's, while
+        // it has one tab) doesn't raise SelectionChanged.
+        ShowSelected();
+    }
+
+    /// <summary>The quick terminal only shows its tab strip once there's more than one tab.</summary>
+    private void UpdateTabStrip()
+    {
+        if (IsQuick) Tabs.Visibility = Tabs.TabItems.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Close one terminal: its split, or its tab if it's the last one there.</summary>
@@ -84,6 +113,7 @@ public sealed partial class MainWindow : Window
         TerminalHost.Children.Remove(panel);
         var item = ItemFor(panel);
         if (item != null) Tabs.TabItems.Remove(item);
+        UpdateTabStrip();
         if (Tabs.TabItems.Count == 0)
         {
             _closeConfirmed = true;
@@ -138,7 +168,10 @@ public sealed partial class MainWindow : Window
         RemoveTab(panel);
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
+
+    /// <summary>Show the selected tab's terminals and hide the rest.</summary>
+    private void ShowSelected()
     {
         var selected = SelectedPanel;
         foreach (var p in Panels) p.SetActive(ReferenceEquals(p, selected));
@@ -154,6 +187,9 @@ public sealed partial class MainWindow : Window
         if (_palette.IsOpen) _palette.Close();
         else _palette.Open(from);
     }
+
+    /// <summary>Focus the selected tab's terminal.</summary>
+    internal void FocusCurrentTerminal() => DispatcherQueue.TryEnqueue(() => SelectedPanel?.FocusTerminal());
 
     /// <summary>Bring a terminal to the front: its window, its tab, then focus.</summary>
     internal void FocusTerminal(TerminalView view)

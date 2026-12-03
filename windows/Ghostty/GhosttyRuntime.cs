@@ -47,6 +47,7 @@ internal static unsafe class GhosttyRuntime
         };
         App = Native.ghostty_app_new(&rt, Config);
         if (App == 0) throw new InvalidOperationException("ghostty_app_new failed");
+        GlobalKeys.Update();
     }
 
     private static nint LoadConfig()
@@ -126,6 +127,7 @@ internal static unsafe class GhosttyRuntime
         Style = AppStyle.FromConfig(Config);
         foreach (var w in Windows) w.ApplyStyle();
         if (old != 0) Native.ghostty_config_free(old);
+        GlobalKeys.Update();
     }
 
     private static void OpenConfig()
@@ -324,6 +326,10 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.SearchSelected:
                 view?.SetSearchSelected(action.Nint8);
                 return view != null;
+
+            case ActionTag.ToggleQuickTerminal:
+                QuickTerminal.Toggle();
+                return true;
 
             case ActionTag.ToggleCommandPalette:
                 if (view?.Window == null) return false;

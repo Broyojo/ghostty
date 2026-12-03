@@ -12,6 +12,27 @@ internal static unsafe class Win32
     [DllImport("user32.dll")]
     public static extern nint GetForegroundWindow();
 
+    [DllImport("user32.dll")] private static extern int SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, nint pid);
+    [DllImport("user32.dll")] private static extern int AttachThreadInput(uint attach, uint to, int on);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    /// Make a window the foreground window even when another app is in front
+    /// (Windows only lets the app with the last input do that, and a global
+    /// hotkey's hook doesn't count): briefly share input state with the
+    /// foreground thread.
+    /// </summary>
+    public static void ForceForeground(nint hwnd)
+    {
+        nint fg = GetForegroundWindow();
+        if (fg == hwnd) return;
+        uint fgThread = GetWindowThreadProcessId(fg, 0), us = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != us && AttachThreadInput(us, fgThread, 1) != 0;
+        SetForegroundWindow(hwnd);
+        if (attached) AttachThreadInput(us, fgThread, 0);
+    }
+
     [DllImport("user32.dll")]
     public static extern int MessageBeep(uint type);
     public const uint MB_OK = 0;
@@ -75,6 +96,17 @@ internal static unsafe class Win32
     public const int VK_PACKET = 0xE7, VK_PROCESSKEY = 0xE5;
 
     public static bool IsDown(int vk) => (GetKeyState(vk) & 0x8000) != 0;
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+
+    /// <summary>Whether a key is down right now, regardless of which thread has focus.</summary>
+    public static bool IsAsyncDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+
+    [DllImport("user32.dll", EntryPoint = "GetCursorPos")] private static extern int GetCursorPosNative(out POINT p);
+    public static bool GetCursorPos(out POINT p) => GetCursorPosNative(out p) != 0;
     public static bool IsToggled(int vk) => (GetKeyState(vk) & 1) != 0;
 
     /// <summary>

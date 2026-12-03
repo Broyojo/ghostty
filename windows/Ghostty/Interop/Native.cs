@@ -404,6 +404,8 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern GhosttyString ghostty_config_open_path();
     [DllImport(Lib)] public static extern void ghostty_string_free(GhosttyString s);
     [DllImport(Lib)] public static extern void ghostty_app_update_config(nint app, nint config);
+    [DllImport(Lib)] public static extern byte ghostty_app_key(nint app, InputKey key);
+    [DllImport(Lib)] public static extern byte ghostty_app_has_global_keybinds(nint app);
     [DllImport(Lib)] public static extern void ghostty_surface_update_config(nint surface, nint config);
     [DllImport(Lib)] public static extern byte ghostty_surface_binding_action(nint surface, byte* action, nuint len);
 
