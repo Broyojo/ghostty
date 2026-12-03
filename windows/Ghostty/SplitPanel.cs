@@ -90,7 +90,7 @@ internal sealed class SplitPanel : Panel
     /// <summary>The split tree, for saving the session.</summary>
     internal SplitNode? Root => _root;
     public bool IsZoomed => _zoomed != null;
-    public IEnumerable<TerminalView> Views => _root?.Leaves() ?? [];
+    public IEnumerable<TerminalView> Views => _root?.Leaves() ?? Array.Empty<TerminalView>();
 
     // -----------------------------------------------------------------------
     // Tree edits
@@ -293,9 +293,9 @@ internal sealed class SplitPanel : Panel
 
     private static IEnumerable<SplitLeaf> Leaves(SplitNode node) => node switch
     {
-        SplitLeaf l => [l],
+        SplitLeaf l => new[] { l },
         SplitBranch b => Leaves(b.First).Concat(Leaves(b.Second)),
-        _ => [],
+        _ => Array.Empty<SplitLeaf>(),
     };
 
     /// <summary>The closest leaf in a direction: least gap, then best lined up.</summary>
