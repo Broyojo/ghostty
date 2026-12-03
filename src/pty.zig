@@ -336,7 +336,73 @@ const WindowsPty = struct {
     out_pipe_pty: windows.HANDLE,
     in_pipe_pty: windows.HANDLE,
     pseudo_console: windows.HPCON,
+    conpty: ConPty,
     size: winsize,
+
+    /// The pseudoconsole implementation: the conpty.dll next to the
+    /// executable if there is one, otherwise the one built into Windows.
+    ///
+    /// conpty.dll (from Microsoft's Microsoft.Windows.Console.ConPTY
+    /// package, what Windows Terminal uses) runs a newer console host,
+    /// OpenConsole.exe, which is much faster than the system's conhost and
+    /// has many fixes the system's doesn't. It looks for OpenConsole.exe in
+    /// an architecture folder (e.g. x64) next to itself.
+    const ConPty = struct {
+        create: *const fn (
+            size: windows.COORD,
+            hInput: windows.HANDLE,
+            hOutput: windows.HANDLE,
+            dwFlags: windows.DWORD,
+            phPC: *windows.HPCON,
+        ) callconv(.winapi) windows.HRESULT,
+        resize: *const fn (
+            hPC: windows.HPCON,
+            size: windows.COORD,
+        ) callconv(.winapi) windows.HRESULT,
+        close: *const fn (hPC: windows.HPCON) callconv(.winapi) void,
+
+        const system: ConPty = .{
+            .create = &windows.exp.kernel32.CreatePseudoConsole,
+            .resize = &windows.exp.kernel32.ResizePseudoConsole,
+            .close = &windows.exp.kernel32.ClosePseudoConsole,
+        };
+
+        const LOAD_LIBRARY_SEARCH_APPLICATION_DIR = 0x00000200;
+        extern "kernel32" fn LoadLibraryExW(
+            lpLibFileName: windows.LPCWSTR,
+            hFile: ?windows.HANDLE,
+            dwFlags: windows.DWORD,
+        ) callconv(.winapi) ?*anyopaque;
+        extern "kernel32" fn GetProcAddress(
+            hModule: *anyopaque,
+            lpProcName: [*:0]const u8,
+        ) callconv(.winapi) ?*const anyopaque;
+
+        fn load() ConPty {
+            // Only from the application's directory: never pick up some
+            // other conpty.dll from the search path.
+            const dll = LoadLibraryExW(
+                std.unicode.utf8ToUtf16LeStringLiteral("conpty.dll"),
+                null,
+                LOAD_LIBRARY_SEARCH_APPLICATION_DIR,
+            ) orelse return system;
+
+            // The library stays loaded for the life of the process.
+            const create = GetProcAddress(dll, "ConptyCreatePseudoConsole");
+            const resize = GetProcAddress(dll, "ConptyResizePseudoConsole");
+            const close = GetProcAddress(dll, "ConptyClosePseudoConsole");
+            if (create == null or resize == null or close == null) {
+                log.warn("conpty.dll is missing functions, using the system's", .{});
+                return system;
+            }
+
+            return .{
+                .create = @ptrCast(create.?),
+                .resize = @ptrCast(resize.?),
+                .close = @ptrCast(close.?),
+            };
+        }
+    };
 
     pub const OpenError = error{Unexpected};
 
@@ -441,7 +507,8 @@ const WindowsPty = struct {
         try SetHandleInformation.f(pty.out_pipe);
         try SetHandleInformation.f(pty.out_pipe_pty);
 
-        const result = windows.exp.kernel32.CreatePseudoConsole(
+        pty.conpty = .load();
+        const result = pty.conpty.create(
             .{ .X = @intCast(size.ws_col), .Y = @intCast(size.ws_row) },
             pty.in_pipe_pty,
             pty.out_pipe_pty,
@@ -459,7 +526,7 @@ const WindowsPty = struct {
         _ = windows.exp.kernel32.CloseHandle(self.in_pipe);
         _ = windows.exp.kernel32.CloseHandle(self.out_pipe_pty);
         _ = windows.exp.kernel32.CloseHandle(self.out_pipe);
-        _ = windows.exp.kernel32.ClosePseudoConsole(self.pseudo_console);
+        self.conpty.close(self.pseudo_console);
         self.* = undefined;
     }
 
@@ -474,7 +541,7 @@ const WindowsPty = struct {
 
     /// Set the size of the pty.
     pub fn setSize(self: *Pty, size: winsize) SetSizeError!void {
-        const result = windows.exp.kernel32.ResizePseudoConsole(
+        const result = self.conpty.resize(
             self.pseudo_console,
             .{ .X = @intCast(size.ws_col), .Y = @intCast(size.ws_row) },
         );
