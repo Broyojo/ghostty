@@ -84,10 +84,20 @@ internal sealed unsafe partial class TerminalView : UserControl
         Native.Preedit(Surface, null);
     }
 
+    /// <summary>
+    /// Type text that has no key of its own (IME results, the leftover
+    /// character of a dead key that didn't combine, injected Unicode
+    /// input): a press of no particular key carrying the text, as the GTK
+    /// app does. Not ghostty_surface_text, which pastes.
+    /// </summary>
     private void SendText(string text)
     {
-        var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
-        fixed (byte* p = utf8) Native.ghostty_surface_text(Surface, p, (nuint)utf8.Length);
+        if (Surface == 0 || text.Length == 0) return;
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text + "\0");
+        fixed (byte* p = utf8)
+        {
+            Native.ghostty_surface_key(Surface, new InputKey { Action = InputAction.Press, Text = p });
+        }
     }
 
     /// <param name="inheritFrom">A surface whose config (cwd, font size) to inherit, or 0.</param>
@@ -512,8 +522,7 @@ internal sealed unsafe partial class TerminalView : UserControl
             : c.ToString();
         _pendingHighSurrogate = '\0';
 
-        var bytes = System.Text.Encoding.UTF8.GetBytes(s);
-        fixed (byte* p = bytes) Native.ghostty_surface_text(Surface, p, (nuint)bytes.Length);
+        SendText(s);
         e.Handled = true;
     }
 
