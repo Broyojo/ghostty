@@ -52,6 +52,12 @@ public sealed partial class MainWindow : Window
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
         Activated += OnActivated;
+        // Minimized or hidden windows' terminals stop rendering, like the
+        // macOS app does for occluded windows.
+        VisibilityChanged += (_, e) =>
+        {
+            foreach (var v in Views) v.SetWindowVisible(e.Visible);
+        };
         Closed += (_, _) => CloseAllTabs();
         Activated += (_, _) => { if (!_shown) { _shown = true; Log.Startup("window shown"); } };
     }

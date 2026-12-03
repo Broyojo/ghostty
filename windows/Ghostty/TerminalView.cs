@@ -303,11 +303,29 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         }
     }
 
-    /// <summary>Show or hide this view; hidden surfaces stop rendering.</summary>
+    // Whether this view is shown in its window (its tab is selected, and it
+    // isn't hidden behind a zoomed split), and whether the window itself is
+    // visible (not minimized or hidden). The surface renders only if both.
+    private bool _shown = true, _windowVisible = true;
+
+    /// <summary>Show or hide this view in its window; hidden surfaces stop rendering.</summary>
     public void SetVisible(bool visible)
     {
+        _shown = visible;
         Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (Surface != 0) Native.ghostty_surface_set_occlusion(Surface, visible ? (byte)1 : (byte)0);
+        UpdateOcclusion();
+    }
+
+    /// <summary>The window was minimized or hidden, or came back.</summary>
+    public void SetWindowVisible(bool visible)
+    {
+        _windowVisible = visible;
+        UpdateOcclusion();
+    }
+
+    private void UpdateOcclusion()
+    {
+        if (Surface != 0) Native.ghostty_surface_set_occlusion(Surface, _shown && _windowVisible ? (byte)1 : (byte)0);
     }
 
     private void UpdateSize()
