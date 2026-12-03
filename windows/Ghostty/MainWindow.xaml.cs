@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(_palette, 1);
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
+        Activated += OnActivated;
         Closed += (_, _) => CloseAllTabs();
         Activated += (_, _) => { if (!_shown) { _shown = true; Log.Startup("window shown"); } };
     }
@@ -405,6 +406,25 @@ public sealed partial class MainWindow : Window
             _closeConfirmed = true;
             Close();
         }
+    }
+
+    /// <summary>
+    /// When the window is activated by a click on the title bar (the tab
+    /// strip's empty part), XAML focuses the tab strip's scroller, or
+    /// nothing, and typing doesn't reach the terminal. Then focus the
+    /// terminal, as if the click had been in it. Real controls (the command
+    /// palette's or search bar's text box, a dialog's buttons) keep focus.
+    /// </summary>
+    private void OnActivated(object sender, WindowActivatedEventArgs e)
+    {
+        if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Content?.XamlRoot is not { } root) return;
+            var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root);
+            if (focused is null or Grid or ScrollViewer or TabView or TabViewItem)
+                SelectedPanel?.FocusTerminal();
+        });
     }
 
     private bool _dialogOpen;
