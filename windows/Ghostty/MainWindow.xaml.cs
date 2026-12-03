@@ -1,5 +1,6 @@
-// A Ghostty window: a tab strip in the title bar and one TerminalView per
-// tab. The views live in TerminalHost; only the selected one is visible.
+// A Ghostty window: a tab strip in the title bar and, per tab, a SplitPanel
+// of terminals. The panels live in TerminalHost; only the selected one is
+// visible.
 using Ghostty.Interop;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -25,43 +26,59 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => CloseAllTabs();
     }
 
-    internal IEnumerable<TerminalView> Views =>
-        Tabs.TabItems.OfType<TabViewItem>().Select(t => t.Tag).OfType<TerminalView>();
+    private IEnumerable<SplitPanel> Panels =>
+        Tabs.TabItems.OfType<TabViewItem>().Select(t => t.Tag).OfType<SplitPanel>();
 
-    private TerminalView? SelectedView => (Tabs.SelectedItem as TabViewItem)?.Tag as TerminalView;
+    internal IEnumerable<TerminalView> Views => Panels.SelectMany(p => p.Views);
 
-    private TabViewItem? ItemFor(TerminalView view) =>
-        Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, view));
+    private SplitPanel? SelectedPanel => (Tabs.SelectedItem as TabViewItem)?.Tag as SplitPanel;
+
+    private TabViewItem? ItemFor(SplitPanel panel) =>
+        Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, panel));
+
+    private TerminalView NewView(nint inheritFrom, SurfaceContext context) =>
+        new(inheritFrom, context) { Window = this };
 
     // -----------------------------------------------------------------------
     // Tabs
 
     internal void AddTab(nint inheritFrom)
     {
-        var view = new TerminalView(inheritFrom) { Window = this, Visibility = Visibility.Collapsed };
-        var item = new TabViewItem { Header = "Ghostty", Tag = view };
+        var context = inheritFrom != 0 ? SurfaceContext.Tab : SurfaceContext.Window;
+        var panel = new SplitPanel(this, NewView(inheritFrom, context)) { Visibility = Visibility.Collapsed };
+        var item = new TabViewItem { Header = panel.Title, Tag = panel };
         // Clicking a tab focuses its header; hand focus back to the terminal.
-        item.GotFocus += (_, e) =>
+        item.GotFocus += (_, _) =>
         {
-            if (item.FocusState == FocusState.Pointer && ReferenceEquals(SelectedView, view))
-                view.Focus(FocusState.Programmatic);
+            if (item.FocusState == FocusState.Pointer && ReferenceEquals(SelectedPanel, panel))
+                panel.FocusTerminal();
         };
-        TerminalHost.Children.Add(view);
-        view.TitleChanged += (_, _) =>
+        panel.TitleChanged += (_, _) =>
         {
-            item.Header = view.Title;
-            ToolTipService.SetToolTip(item, view.Title);
-            if (ReferenceEquals(SelectedView, view)) Title = view.Title;
+            item.Header = panel.Title;
+            ToolTipService.SetToolTip(item, panel.Title);
+            if (ReferenceEquals(SelectedPanel, panel)) Title = panel.Title;
         };
+        TerminalHost.Children.Add(panel);
         Tabs.TabItems.Add(item);
         Tabs.SelectedItem = item;
     }
 
-    internal void RemoveTab(TerminalView view)
+    /// <summary>Close one terminal: its split, or its tab if it's the last one there.</summary>
+    internal void CloseSurface(TerminalView view)
     {
-        var item = ItemFor(view);
+        var panel = view.Panel;
         view.Close();
-        TerminalHost.Children.Remove(view);
+        if (panel == null) return;
+        panel.Remove(view);
+        if (panel.IsEmpty) RemoveTab(panel);
+    }
+
+    private void RemoveTab(SplitPanel panel)
+    {
+        foreach (var v in panel.Views.ToList()) v.Close();
+        TerminalHost.Children.Remove(panel);
+        var item = ItemFor(panel);
         if (item != null) Tabs.TabItems.Remove(item);
         if (Tabs.TabItems.Count == 0)
         {
@@ -72,15 +89,16 @@ public sealed partial class MainWindow : Window
 
     internal void CloseTabs(TerminalView view, CloseTabMode mode)
     {
-        var views = Views.ToList();
-        int index = views.IndexOf(view);
+        var panels = Panels.ToList();
+        int index = view.Panel == null ? -1 : panels.IndexOf(view.Panel);
+        if (index < 0) return;
         var toClose = mode switch
         {
-            CloseTabMode.Other => views.Where(v => !ReferenceEquals(v, view)),
-            CloseTabMode.Right => views.Skip(index + 1),
-            _ => new[] { view },
+            CloseTabMode.Other => panels.Where((_, i) => i != index),
+            CloseTabMode.Right => panels.Skip(index + 1),
+            _ => new[] { panels[index] },
         };
-        foreach (var v in toClose.ToList()) RemoveTab(v);
+        foreach (var p in toClose.ToList()) RemoveTab(p);
     }
 
     internal void CloseAllTabs()
@@ -105,26 +123,32 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnAddTabClick(TabView sender, object args) =>
-        AddTab(SelectedView?.Surface ?? 0);
+        AddTab(SelectedPanel?.Focused?.Surface ?? 0);
 
     private async void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
-        if (args.Tab.Tag is not TerminalView view) return;
-        if (view.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(view.Surface) != 0 &&
-            !await ConfirmAsync("Close this tab?", "A process is still running in this tab.", "Close"))
+        if (args.Tab.Tag is not SplitPanel panel) return;
+        bool running = panel.Views.Any(v => v.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(v.Surface) != 0);
+        if (running && !await ConfirmAsync("Close this tab?", "A process is still running in this tab.", "Close"))
             return;
-        RemoveTab(view);
+        RemoveTab(panel);
     }
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var selected = SelectedView;
-        foreach (var v in Views) v.SetVisible(ReferenceEquals(v, selected));
+        var selected = SelectedPanel;
+        foreach (var p in Panels) p.SetActive(ReferenceEquals(p, selected));
         if (selected == null) return;
         Title = selected.Title;
-        // Focus once the view is visible and laid out.
-        DispatcherQueue.TryEnqueue(() => selected.Focus(FocusState.Programmatic));
+        // Focus once the terminal is visible and laid out.
+        DispatcherQueue.TryEnqueue(selected.FocusTerminal);
     }
+
+    // -----------------------------------------------------------------------
+    // Splits
+
+    internal void NewSplit(TerminalView from, SplitDirection direction) =>
+        from.Panel?.Split(from, NewView(from.Surface, SurfaceContext.Split), direction);
 
     // -----------------------------------------------------------------------
     // Window state

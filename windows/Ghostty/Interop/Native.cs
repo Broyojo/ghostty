@@ -91,6 +91,12 @@ internal enum CloseTabMode : int { This = 0, Other = 1, Right = 2 }
 
 internal enum GotoTab : int { Previous = -1, Next = -2, Last = -3 }
 
+internal enum SplitDirection : int { Right = 0, Down = 1, Left = 2, Up = 3 }
+
+internal enum GotoSplit : int { Previous = 0, Next = 1, Up = 2, Left = 3, Down = 4, Right = 5 }
+
+internal enum ResizeSplitDirection : int { Up = 0, Down = 1, Left = 2, Right = 3 }
+
 internal enum MouseShape : int
 {
     Default = 0, ContextMenu, Help, Pointer, Progress, Wait, Cell, Crosshair,
@@ -146,9 +152,19 @@ internal unsafe struct GhosttyAction
 {
     [FieldOffset(0)] public ActionTag Tag;
     [FieldOffset(8)] public int Int0;
+    [FieldOffset(8)] public ushort U16At8;  // resize_split.amount
+    [FieldOffset(12)] public int Int12;     // resize_split.direction
     [FieldOffset(8)] public byte* Ptr0;
     [FieldOffset(16)] public byte* Ptr1;
     [FieldOffset(24)] public nuint Size2;
+}
+
+// ghostty_config_color_s
+[StructLayout(LayoutKind.Sequential)]
+internal struct ConfigColor
+{
+    public byte R, G, B;
+    public global::Windows.UI.Color ToColor(byte alpha = 0xff) => global::Windows.UI.Color.FromArgb(alpha, R, G, B);
 }
 
 // ghostty_runtime_config_s
@@ -301,6 +317,18 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void ghostty_config_finalize(nint config);
     [DllImport(Lib)] public static extern uint ghostty_config_diagnostics_count(nint config);
     [DllImport(Lib)] public static extern Diagnostic ghostty_config_get_diagnostic(nint config, uint index);
+    [DllImport(Lib)] public static extern byte ghostty_config_get(nint config, void* result, byte* key, nuint keyLen);
+
+    /// <summary>Read a config value of a blittable type; false if unset or unknown.</summary>
+    public static bool ConfigGet<T>(nint config, string key, out T value) where T : unmanaged
+    {
+        value = default;
+        if (config == 0) return false;
+        var k = System.Text.Encoding.UTF8.GetBytes(key);
+        fixed (byte* kp = k)
+        fixed (T* vp = &value)
+            return ghostty_config_get(config, vp, kp, (nuint)k.Length) != 0;
+    }
 
     [DllImport(Lib)] public static extern nint ghostty_app_new(RuntimeConfig* runtime, nint config);
     [DllImport(Lib)] public static extern void ghostty_app_free(nint app);

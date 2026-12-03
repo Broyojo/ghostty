@@ -21,6 +21,7 @@ internal sealed unsafe partial class TerminalView : UserControl
 {
     public nint Surface { get; private set; }
     public MainWindow? Window { get; set; }
+    public SplitPanel? Panel { get; set; }
     public string Title { get; private set; } = "Ghostty";
     public event EventHandler? TitleChanged;
 
@@ -30,16 +31,28 @@ internal sealed unsafe partial class TerminalView : UserControl
         HorizontalAlignment = HorizontalAlignment.Left,
         VerticalAlignment = VerticalAlignment.Top,
     };
+    // Covers the terminal when it's an unfocused split (unfocused-split-opacity).
+    private readonly Microsoft.UI.Xaml.Shapes.Rectangle _dim = new()
+    {
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+    };
     private WriteableBitmap? _bitmap;
     private GCHandle _self;
     private readonly nint _inheritFrom;
+    private readonly SurfaceContext _context;
     private double _scale = 1.0;
     private char _pendingHighSurrogate;
 
-    public TerminalView(nint inheritFrom)
+    /// <param name="inheritFrom">A surface whose config (cwd, font size) to inherit, or 0.</param>
+    public TerminalView(nint inheritFrom, SurfaceContext context)
     {
         _inheritFrom = inheritFrom;
-        Content = _image;
+        _context = context;
+        var root = new Grid();
+        root.Children.Add(_image);
+        root.Children.Add(_dim);
+        Content = root;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
         // Hit-testing needs a background; the terminal paints over it.
@@ -81,13 +94,13 @@ internal sealed unsafe partial class TerminalView : UserControl
 
         _self = GCHandle.Alloc(this, GCHandleType.Normal);
         var config = _inheritFrom != 0
-            ? Native.ghostty_surface_inherited_config(_inheritFrom, SurfaceContext.Tab)
+            ? Native.ghostty_surface_inherited_config(_inheritFrom, _context)
             : Native.ghostty_surface_config_new();
         config.PlatformTag = PlatformTag.Windows;
         config.Platform = Window.Hwnd;
         config.Userdata = (void*)GCHandle.ToIntPtr(_self);
         config.ScaleFactor = _scale;
-        config.Context = _inheritFrom != 0 ? SurfaceContext.Tab : SurfaceContext.Window;
+        config.Context = _context;
 
         Surface = Native.ghostty_surface_new(GhosttyRuntime.App, &config);
         if (Surface == 0)
@@ -110,6 +123,34 @@ internal sealed unsafe partial class TerminalView : UserControl
         if (_self.IsAllocated) _self.Free();
         _bitmap = null;
         _image.Source = null;
+    }
+
+    /// <summary>
+    /// Take whatever space the parent gives us. The image is sized to the
+    /// last frame, which lags behind resizes; if that drove our desired size,
+    /// layout would never shrink us below the previous frame and we'd never
+    /// see the size change that produces a smaller frame.
+    /// </summary>
+    protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+    {
+        base.MeasureOverride(availableSize);
+        return new Windows.Foundation.Size(0, 0);
+    }
+
+    /// <summary>Dim this view, as an unfocused split.</summary>
+    public void SetDimmed(bool dimmed)
+    {
+        var style = GhosttyRuntime.Style;
+        if (dimmed && style.UnfocusedSplitOpacity < 1)
+        {
+            _dim.Fill = new SolidColorBrush(style.UnfocusedSplitFill);
+            _dim.Opacity = 1 - style.UnfocusedSplitOpacity;
+            _dim.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _dim.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>Show or hide this view; hidden surfaces stop rendering.</summary>

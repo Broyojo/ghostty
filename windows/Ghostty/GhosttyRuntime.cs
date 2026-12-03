@@ -18,6 +18,9 @@ internal static unsafe class GhosttyRuntime
 
     public static readonly List<MainWindow> Windows = new();
 
+    /// <summary>Colors and such from the config that the app draws itself.</summary>
+    public static AppStyle Style { get; private set; } = AppStyle.FromConfig(0);
+
     /// <summary>Initialize libghostty and create the app. Call once on the UI thread.</summary>
     public static void Initialize(DispatcherQueue dispatcher)
     {
@@ -29,6 +32,7 @@ internal static unsafe class GhosttyRuntime
             throw new InvalidOperationException("ghostty_init failed");
 
         Config = LoadConfig();
+        Style = AppStyle.FromConfig(Config);
 
         var rt = new RuntimeConfig
         {
@@ -159,6 +163,29 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.CloseAllWindows:
             case ActionTag.Quit:
                 Quit();
+                return true;
+
+            case ActionTag.NewSplit:
+                if (view?.Window == null) return false;
+                view.Window.NewSplit(view, (SplitDirection)action.Int0);
+                return true;
+
+            case ActionTag.GotoSplit:
+                return view?.Panel?.GotoSplit(view, (GotoSplit)action.Int0) ?? false;
+
+            case ActionTag.ResizeSplit:
+                if (view?.Panel == null) return false;
+                view.Panel.ResizeSplit(view, (ResizeSplitDirection)action.Int12, action.U16At8);
+                return true;
+
+            case ActionTag.EqualizeSplits:
+                if (view?.Panel == null) return false;
+                view.Panel.Equalize();
+                return true;
+
+            case ActionTag.ToggleSplitZoom:
+                if (view?.Panel == null) return false;
+                view.Panel.ToggleZoom(view);
                 return true;
 
             case ActionTag.GotoTab:
@@ -312,6 +339,28 @@ internal static unsafe class GhosttyRuntime
     {
         var view = TerminalView.FromUserdata(userdata);
         if (view == null) return;
-        _dispatcher?.TryEnqueue(() => view.Window?.RemoveTab(view));
+        _dispatcher?.TryEnqueue(() => view.Window?.CloseSurface(view));
+    }
+}
+
+/// <summary>Config-driven styling for what the app draws (split dimming, dividers).</summary>
+internal sealed record AppStyle(double UnfocusedSplitOpacity, global::Windows.UI.Color UnfocusedSplitFill, global::Windows.UI.Color DividerColor)
+{
+    public static AppStyle FromConfig(nint config)
+    {
+        if (!Native.ConfigGet(config, "background", out ConfigColor bg)) bg = new ConfigColor { R = 0x28, G = 0x2c, B = 0x34 };
+        if (!Native.ConfigGet(config, "unfocused-split-opacity", out double opacity)) opacity = 0.7;
+        if (!Native.ConfigGet(config, "unfocused-split-fill", out ConfigColor fill)) fill = bg;
+
+        // Like the macOS app: darken the background a little on light
+        // themes and a lot on dark ones.
+        if (!Native.ConfigGet(config, "split-divider-color", out ConfigColor divider))
+        {
+            double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255;
+            double keep = luminance > 0.5 ? 0.92 : 0.6;
+            divider = new ConfigColor { R = (byte)(bg.R * keep), G = (byte)(bg.G * keep), B = (byte)(bg.B * keep) };
+        }
+
+        return new AppStyle(opacity, fill.ToColor(), divider.ToColor());
     }
 }
