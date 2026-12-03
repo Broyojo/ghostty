@@ -180,6 +180,54 @@ internal unsafe struct GhosttyString
     public override string ToString() => Ptr == null ? "" : System.Text.Encoding.UTF8.GetString(Ptr, (int)Len);
 }
 
+// ghostty_command_s: one command-palette-entry.
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct Command
+{
+    public byte* ActionKey;
+    public byte* Action;
+    public byte* Title;
+    public byte* Description;
+}
+
+// ghostty_config_command_list_s
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct CommandList
+{
+    public Command* Commands;
+    public nuint Len;
+}
+
+internal enum TriggerTag : int { Physical = 0, Unicode = 1, CatchAll = 2 }
+
+// ghostty_input_trigger_s
+[StructLayout(LayoutKind.Sequential)]
+internal struct Trigger
+{
+    public TriggerTag Tag;
+    public uint Key; // physical: ghostty_input_key_e, unicode: codepoint
+    public Mods Mods;
+
+    public bool IsNone => Tag == TriggerTag.Physical && Key == 0;
+
+    /// <summary>A shortcut label like "Ctrl+Shift+P", or null if unbound.</summary>
+    public override string? ToString()
+    {
+        if (IsNone || Tag == TriggerTag.CatchAll) return null;
+        var parts = new List<string>();
+        if (Mods.HasFlag(Mods.Ctrl)) parts.Add("Ctrl");
+        if (Mods.HasFlag(Mods.Alt)) parts.Add("Alt");
+        if (Mods.HasFlag(Mods.Shift)) parts.Add("Shift");
+        if (Mods.HasFlag(Mods.Super)) parts.Add("Win");
+        string key = Tag == TriggerTag.Unicode
+            ? char.ConvertFromUtf32((int)Key).ToUpperInvariant()
+            : Key < KeyNames.Names.Length ? KeyNames.Names[Key] : "?";
+        if (key.Length == 0) return null;
+        parts.Add(key);
+        return string.Join("+", parts);
+    }
+}
+
 // ghostty_config_color_s
 [StructLayout(LayoutKind.Sequential)]
 internal struct ConfigColor
@@ -321,6 +369,9 @@ internal static unsafe class Native
         Check<SurfaceSize>(20);
         Check<EnvVar>(16);
         Check<GhosttyString>(24);
+        Check<Command>(32);
+        Check<CommandList>(16);
+        Check<Trigger>(12);
 
         static void Check<T>(int size) where T : unmanaged
         {
@@ -341,6 +392,15 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern Diagnostic ghostty_config_get_diagnostic(nint config, uint index);
     [DllImport(Lib)] public static extern byte ghostty_config_get(nint config, void* result, byte* key, nuint keyLen);
     [DllImport(Lib)] public static extern nint ghostty_config_clone(nint config);
+    [DllImport(Lib)] public static extern Trigger ghostty_config_trigger(nint config, byte* action, nuint len);
+
+    /// <summary>The shortcut bound to an action, like "Ctrl+Shift+T", or null.</summary>
+    public static string? ShortcutFor(nint config, string action)
+    {
+        if (config == 0) return null;
+        var b = System.Text.Encoding.UTF8.GetBytes(action);
+        fixed (byte* p = b) return ghostty_config_trigger(config, p, (nuint)b.Length).ToString();
+    }
     [DllImport(Lib)] public static extern GhosttyString ghostty_config_open_path();
     [DllImport(Lib)] public static extern void ghostty_string_free(GhosttyString s);
     [DllImport(Lib)] public static extern void ghostty_app_update_config(nint app, nint config);

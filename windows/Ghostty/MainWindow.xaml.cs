@@ -12,6 +12,7 @@ public sealed partial class MainWindow : Window
 {
     public nint Hwnd { get; }
     private bool _closeConfirmed;
+    private readonly CommandPalette _palette = new();
 
     public MainWindow()
     {
@@ -23,6 +24,8 @@ public sealed partial class MainWindow : Window
         StyleCaptionButtons();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
         PlaceInitially();
+        Grid.SetRow(_palette, 1);
+        Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
         Closed += (_, _) => CloseAllTabs();
     }
@@ -143,6 +146,21 @@ public sealed partial class MainWindow : Window
         Title = selected.Title;
         // Focus once the terminal is visible and laid out.
         DispatcherQueue.TryEnqueue(selected.FocusTerminal);
+    }
+
+    /// <summary>toggle_command_palette</summary>
+    internal void ToggleCommandPalette(TerminalView from)
+    {
+        if (_palette.IsOpen) _palette.Close();
+        else _palette.Open(from);
+    }
+
+    /// <summary>Bring a terminal to the front: its window, its tab, then focus.</summary>
+    internal void FocusTerminal(TerminalView view)
+    {
+        Activate();
+        if (view.Panel != null && ItemFor(view.Panel) is { } item) Tabs.SelectedItem = item;
+        DispatcherQueue.TryEnqueue(() => view.Focus(FocusState.Programmatic));
     }
 
     /// <summary>move_tab: move this terminal's tab by some positions, wrapping around.</summary>

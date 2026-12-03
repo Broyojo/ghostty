@@ -309,6 +309,11 @@ internal static unsafe class GhosttyRuntime
                 OpenConfig();
                 return true;
 
+            case ActionTag.ToggleCommandPalette:
+                if (view?.Window == null) return false;
+                view.Window.ToggleCommandPalette(view);
+                return true;
+
             case ActionTag.MoveTab:
                 if (view == null || window == null) return false;
                 window.MoveTab(view, (int)action.Nint8);
