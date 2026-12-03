@@ -1539,11 +1539,6 @@ pub const StreamHandler = struct {
             return;
         }
 
-        if (builtin.target.os.tag == .windows) {
-            log.warn("reportPwd unimplemented on windows", .{});
-            return;
-        }
-
         // Attempt to parse this file-style URI using options appropriate
         // for this OSC 7 context (e.g. kitty-shell-cwd expects the full,
         // unencoded path).
@@ -1596,7 +1591,17 @@ pub const StreamHandler = struct {
         var stack_alloc_buf: [1024]u8 = undefined;
         var stack_alloc: std.heap.BufferFirstAllocator = .init(&stack_alloc_buf, arena_alloc.allocator());
         defer arena_alloc.deinit();
-        const path = try uri.path.toRawMaybeAlloc(stack_alloc.allocator());
+        const uri_path = try uri.path.toRawMaybeAlloc(stack_alloc.allocator());
+
+        // On Windows a URI path is a drive path behind a slash, with
+        // forward slashes (/C:/Users/me). Make it a Windows path.
+        const path = if (comptime builtin.target.os.tag == .windows)
+            windowsPath(stack_alloc.allocator(), uri_path) catch |err| {
+                log.warn("invalid path in OSC 7: {}", .{err});
+                return;
+            }
+        else
+            uri_path;
 
         log.debug("terminal pwd: {s}", .{path});
         try self.terminal.setPwd(path);
@@ -1614,6 +1619,30 @@ pub const StreamHandler = struct {
             try self.windowTitle(path);
             self.seen_title = false;
         }
+    }
+
+    /// A Windows path from an OSC 7 URI's path: "/C:/Users/me" is
+    /// "C:\\Users\\me". Anything but an absolute drive path is an error.
+    fn windowsPath(alloc: Allocator, uri_path: []const u8) ![]const u8 {
+        const p = if (uri_path.len > 0 and uri_path[0] == '/') uri_path[1..] else uri_path;
+        if (p.len < 3 or !std.ascii.isAlphabetic(p[0]) or p[1] != ':' or
+            (p[2] != '/' and p[2] != '\\')) return error.NotADrivePath;
+
+        const result = try alloc.dupe(u8, p);
+        std.mem.replaceScalar(u8, result, '/', '\\');
+        return result;
+    }
+
+    test windowsPath {
+        const alloc = std.testing.allocator;
+        const a = try windowsPath(alloc, "/C:/Users/me/My Files");
+        defer alloc.free(a);
+        try std.testing.expectEqualStrings("C:\\Users\\me\\My Files", a);
+        const b = try windowsPath(alloc, "/d:/");
+        defer alloc.free(b);
+        try std.testing.expectEqualStrings("d:\\", b);
+        try std.testing.expectError(error.NotADrivePath, windowsPath(alloc, "/home/me"));
+        try std.testing.expectError(error.NotADrivePath, windowsPath(alloc, "/C:"));
     }
 
     fn colorOperation(
