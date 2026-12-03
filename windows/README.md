@@ -11,6 +11,8 @@ don't report problems with this app to the Ghostty project.
 
 Working:
 
+- Rendering with Direct3D 11, straight to the screen like Metal on macOS; it
+  falls back to Direct3D's software renderer where there's no GPU driver
 - Tabs in the title bar, splits (with draggable dividers, zoom, equalize and
   dimmed unfocused splits), multiple windows
 - The command palette (Ctrl+Shift+P), find (Ctrl+Shift+F), the right-click menu
@@ -42,9 +44,7 @@ Working:
 
 Not yet:
 
-- Zero-copy GPU presentation: frames are copied from the GPU to the screen
-  through the CPU (about 10% of throughput on big outputs, at most one
-  frame per display refresh)
+- Custom shaders (`custom-shader`) with the Direct3D renderer
 
 ## Installing
 
