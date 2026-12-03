@@ -17,7 +17,8 @@ Working:
 - The quick terminal on a global hotkey, e.g.
   `keybind = global:ctrl+grave_accent=toggle_quick_terminal`
 - Themes, system fonts, config reload (Ctrl+Shift+,), `window-theme`,
-  `background-opacity` (as acrylic), high DPI
+  `background-opacity` (see-through, or acrylic with `background-blur`),
+  high DPI
 - Clipboard with Ghostty's paste protection, desktop notifications (OSC 9 and
   777) as toasts, progress reports (OSC 9;4) on the taskbar button, the
   bell, link previews, mouse hiding while typing
@@ -38,8 +39,6 @@ Working:
 
 Not yet:
 
-- Unblurred transparency (`background-blur = false`); translucent terminals
-  are always acrylic for now
 - Zero-copy GPU presentation: frames are copied from the GPU to the screen
   through the CPU, which costs throughput on big outputs
 
