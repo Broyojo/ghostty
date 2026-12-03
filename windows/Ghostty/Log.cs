@@ -13,6 +13,13 @@ internal static partial class Log
     private static readonly Lock Gate = new();
 
     public static void Info(string message) => Write("info(windows): ", message);
+
+    /// <summary>Log a startup milestone with the time since the process started.</summary>
+    public static void Startup(string milestone)
+    {
+        var since = DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime;
+        Write("info(windows): ", $"startup: {milestone} at {since.TotalMilliseconds:F0}ms");
+    }
     public static void Warn(string message) => Write("warning(windows): ", message);
     public static void Error(string message) => Write("error(windows): ", message);
 

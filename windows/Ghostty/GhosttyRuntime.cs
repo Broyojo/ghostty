@@ -27,6 +27,7 @@ internal static unsafe class GhosttyRuntime
         Native.AssertLayout();
         _dispatcher = dispatcher;
 
+        Log.Startup("ui thread");
         // On Windows, libghostty reads the process command line itself.
         if (Native.ghostty_init(0, null) != 0)
             throw new InvalidOperationException("ghostty_init failed");
@@ -48,6 +49,7 @@ internal static unsafe class GhosttyRuntime
         App = Native.ghostty_app_new(&rt, Config);
         if (App == 0) throw new InvalidOperationException("ghostty_app_new failed");
         GlobalKeys.Update();
+        Log.Startup("libghostty ready");
     }
 
     private static nint LoadConfig()

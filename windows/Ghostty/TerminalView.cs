@@ -29,6 +29,8 @@ internal sealed unsafe partial class TerminalView : UserControl
 
     public event EventHandler? TitleChanged;
     private bool _bell;
+    private bool _firstFrame;
+    private static bool _anyFrame;
 
     // The URL under the mouse, shown in the bottom-left corner like a browser.
     private readonly TextBlock _linkText = new()
@@ -224,6 +226,11 @@ internal sealed unsafe partial class TerminalView : UserControl
                 stream.Write(new ReadOnlySpan<byte>(frame.Pixels, w * h * 4));
             }
             _bitmap.Invalidate();
+            if (!_firstFrame)
+            {
+                _firstFrame = true;
+                if (!_anyFrame) { _anyFrame = true; Log.Startup("first frame"); }
+            }
             _image.Width = w / _scale;
             _image.Height = h / _scale;
         }

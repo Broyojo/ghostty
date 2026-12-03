@@ -29,6 +29,8 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Release builds carry the .NET runtime too, so nothing needs installing. -->
     <SelfContained Condition="'$(Configuration)' == 'Release'">true</SelfContained>
+    <!-- Precompile to native code so startup doesn't wait on the JIT. -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

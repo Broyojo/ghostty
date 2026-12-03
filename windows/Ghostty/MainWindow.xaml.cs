@@ -13,6 +13,7 @@ public sealed partial class MainWindow : Window
     public nint Hwnd { get; }
     private bool _closeConfirmed;
     private readonly CommandPalette _palette = new();
+    private static bool _shown;
 
     /// <summary>The quick terminal's window: borderless, on top, no taskbar button.</summary>
     public bool IsQuick { get; }
@@ -51,6 +52,7 @@ public sealed partial class MainWindow : Window
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
         Closed += (_, _) => CloseAllTabs();
+        Activated += (_, _) => { if (!_shown) { _shown = true; Log.Startup("window shown"); } };
     }
 
     private IEnumerable<SplitPanel> Panels =>

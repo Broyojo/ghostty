@@ -16,6 +16,7 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        Log.Startup("main");
         // One identity for taskbar grouping, jump lists and notifications.
         SetCurrentProcessExplicitAppUserModelID(Notifications.AppUserModelId);
         Notifications.RegisterAppId();
