@@ -22,6 +22,7 @@ internal sealed partial class TerminalView
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
             Title = title,
             Content = new ScrollViewer
             {

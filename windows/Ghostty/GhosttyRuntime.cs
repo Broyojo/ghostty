@@ -489,7 +489,11 @@ internal static unsafe class GhosttyRuntime
 }
 
 /// <summary>Config-driven styling for what the app draws (split dimming, dividers).</summary>
-internal sealed record AppStyle(double UnfocusedSplitOpacity, global::Windows.UI.Color UnfocusedSplitFill, global::Windows.UI.Color DividerColor)
+internal sealed record AppStyle(
+    double UnfocusedSplitOpacity,
+    global::Windows.UI.Color UnfocusedSplitFill,
+    global::Windows.UI.Color DividerColor,
+    Microsoft.UI.Xaml.ElementTheme Theme)
 {
     public static AppStyle FromConfig(nint config)
     {
@@ -506,6 +510,23 @@ internal sealed record AppStyle(double UnfocusedSplitOpacity, global::Windows.UI
             divider = new ConfigColor { R = (byte)(bg.R * keep), G = (byte)(bg.G * keep), B = (byte)(bg.B * keep) };
         }
 
-        return new AppStyle(opacity, fill.ToColor(), divider.ToColor());
+        // window-theme: auto (the default) follows the terminal background,
+        // since our tabs share the title bar with it.
+        string windowTheme = "auto";
+        unsafe
+        {
+            if (Native.ConfigGet(config, "window-theme", out nint p) && p != 0)
+                windowTheme = Native.Utf8((byte*)p) ?? "auto";
+        }
+        double lum = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255;
+        var theme = windowTheme switch
+        {
+            "light" => Microsoft.UI.Xaml.ElementTheme.Light,
+            "dark" => Microsoft.UI.Xaml.ElementTheme.Dark,
+            "system" => Microsoft.UI.Xaml.ElementTheme.Default,
+            _ => lum > 0.5 ? Microsoft.UI.Xaml.ElementTheme.Light : Microsoft.UI.Xaml.ElementTheme.Dark,
+        };
+
+        return new AppStyle(opacity, fill.ToColor(), divider.ToColor(), theme);
     }
 }

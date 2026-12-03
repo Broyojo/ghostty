@@ -289,10 +289,19 @@ internal sealed unsafe partial class TerminalView : UserControl
         ProtectedCursor = InputSystemCursor.Create(s);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int ShowCursor(int show);
+
+    // ShowCursor keeps a per-thread display count, so track our own state
+    // and only ever step it by one.
+    private static bool _cursorHidden;
+
+    /// <summary>mouse_visibility: hidden while typing (mouse-hide-while-typing).</summary>
     public void SetMouseVisible(bool visible)
     {
-        // TODO: hide the pointer while typing (mouse-hide-while-typing).
-        // WinUI has no hidden system cursor; it needs a blank custom cursor.
+        if (visible == !_cursorHidden) return;
+        _cursorHidden = !visible;
+        ShowCursor(visible ? 1 : 0);
     }
 
     // -----------------------------------------------------------------------

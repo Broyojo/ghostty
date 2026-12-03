@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
         Hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Title = "Ghostty";
         SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
+        Root.RequestedTheme = GhosttyRuntime.Style.Theme;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
         if (quick)
         {
@@ -44,6 +45,8 @@ public sealed partial class MainWindow : Window
             StyleCaptionButtons();
             PlaceInitially();
         }
+        // With window-theme = system, follow Windows' light/dark switch.
+        Root.ActualThemeChanged += (_, _) => { if (!IsQuick) StyleCaptionButtons(); };
         Grid.SetRow(_palette, 1);
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
@@ -221,6 +224,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
+            RequestedTheme = Root.ActualTheme,
             Title = kind == PromptTitle.Surface ? "Change Terminal Title" : "Change Tab Title",
             Content = box,
             PrimaryButtonText = "OK",
@@ -276,6 +280,8 @@ public sealed partial class MainWindow : Window
     internal void ApplyStyle()
     {
         SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
+        Root.RequestedTheme = GhosttyRuntime.Style.Theme;
+        if (!IsQuick) StyleCaptionButtons();
         foreach (var p in Panels) p.ApplyStyle();
     }
 
@@ -296,14 +302,17 @@ public sealed partial class MainWindow : Window
     {
         var bar = AppWindow.TitleBar;
         bar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        bool dark = Root.ActualTheme == ElementTheme.Dark;
+        var fg = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+        byte ink = dark ? (byte)0xff : (byte)0x00;
         bar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        bar.ButtonForegroundColor = Microsoft.UI.Colors.White;
+        bar.ButtonForegroundColor = fg;
         bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0xff, 0x99, 0x99, 0x99);
-        bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x1f, 0xff, 0xff, 0xff);
-        bar.ButtonHoverForegroundColor = Microsoft.UI.Colors.White;
-        bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x33, 0xff, 0xff, 0xff);
-        bar.ButtonPressedForegroundColor = Microsoft.UI.Colors.White;
+        bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x1f, ink, ink, ink);
+        bar.ButtonHoverForegroundColor = fg;
+        bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x33, ink, ink, ink);
+        bar.ButtonPressedForegroundColor = fg;
     }
 
     /// <summary>Size the window to a comfortable default that fits the work area, centered.</summary>
@@ -352,6 +361,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
+            RequestedTheme = Root.ActualTheme,
             Title = title,
             Content = message,
             PrimaryButtonText = verb,
