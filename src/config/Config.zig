@@ -2735,8 +2735,8 @@ keybind: Keybinds = .{},
 /// `1h1h` is equivalent to `2h`. This is confusing and should be avoided.
 /// A future update may disallow this.
 ///
-/// This configuration is only supported on macOS. Linux doesn't
-/// support undo operations at all so this configuration has no
+/// This configuration is only supported on macOS and Windows. Linux
+/// doesn't support undo operations at all so this configuration has no
 /// effect.
 ///
 /// Available since: 1.2.0
@@ -7173,6 +7173,24 @@ pub const Keybinds = struct {
             .{ .key = .{ .unicode = 'p' }, .mods = inputpkg.ctrlOrSuper(.{ .shift = true }) },
             .toggle_command_palette,
         );
+
+        // Windows: undo and redo closing terminals, tabs and windows.
+        // Ctrl+Z belongs to the terminal (it suspends programs), so these
+        // take Ctrl+Shift, like the other Windows bindings. Not
+        // performable: with nothing to undo, passing the key on would only
+        // type an escape sequence the Windows console host doesn't know.
+        if (comptime builtin.target.os.tag == .windows) {
+            try self.set.put(
+                alloc,
+                .{ .key = .{ .unicode = 'z' }, .mods = .{ .ctrl = true, .shift = true } },
+                .{ .undo = {} },
+            );
+            try self.set.put(
+                alloc,
+                .{ .key = .{ .unicode = 'y' }, .mods = .{ .ctrl = true, .shift = true } },
+                .{ .redo = {} },
+            );
+        }
 
         // Mac-specific keyboard bindings.
         if (comptime builtin.target.os.tag.isDarwin()) {
