@@ -4,7 +4,10 @@
 // types a command, saves the latest rendered frame as frame.bmp, then
 // tears everything down, timing each step. Fork-only test tool.
 //
-// Usage: headless.exe [output-dir]
+// Usage: headless.exe [output-dir] [exit]
+//
+// With "exit", the shell is told to exit instead and the surface is freed
+// after libghostty asks to close it (the child-exited teardown path).
 //
 // Build (from the repo root, after building libghostty for Windows):
 //   zig cc -target x86_64-windows-gnu -Izig-out/include \
@@ -17,6 +20,7 @@
 #include "ghostty.h"
 
 static volatile LONG g_render_count;
+static volatile LONG g_close_requested;
 
 static void on_wakeup(void* ud) { (void)ud; }
 
@@ -50,6 +54,7 @@ static void on_write_clipboard(void* ud, ghostty_clipboard_e c, const ghostty_cl
 static void on_close_surface(void* ud, bool process_alive) {
   (void)ud;
   printf("close_surface(process_alive=%d)\n", process_alive);
+  InterlockedExchange(&g_close_requested, 1);
 }
 
 static void write_bmp(const char* path, const ghostty_surface_frame_s* f) {
@@ -79,6 +84,7 @@ static void write_bmp(const char* path, const ghostty_surface_frame_s* f) {
 int main(int argc, char** argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   const char* out_dir = argc > 1 ? argv[1] : ".";
+  bool exit_mode = argc > 2 && strcmp(argv[2], "exit") == 0;
 
   if (ghostty_init((uintptr_t)argc, argv) != 0) {
     printf("ghostty_init failed\n");
@@ -114,8 +120,9 @@ int main(int argc, char** argv) {
   int frames = 0;
   for (int i = 0; i < 180; i++) {  // ~3s at 16ms
     ghostty_app_tick(app);
+    if (exit_mode && g_close_requested) break;
     if (i == 60) {
-      const char* cmd = "echo hello from ghostty on windows\r";
+      const char* cmd = exit_mode ? "exit\r" : "echo hello from ghostty on windows\r";
       ghostty_surface_text(surface, cmd, strlen(cmd));
     }
     ghostty_surface_frame_s f;
