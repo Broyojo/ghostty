@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
         IsQuick = quick;
         Hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Title = "Ghostty";
-        SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
+        ApplyBackdrop();
         Root.RequestedTheme = GhosttyRuntime.Style.Theme;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
         if (quick)
@@ -331,9 +331,32 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Re-apply config-driven styling after a config change.</summary>
+    /// <summary>
+    /// The backdrop for the config. With an unblurred, see-through window
+    /// the tab strip would be invisible, so it gets the terminal's
+    /// background color at the same opacity, like the macOS title bar.
+    /// </summary>
+    private void ApplyBackdrop()
+    {
+        var config = GhosttyRuntime.Config;
+        var backdrop = Backdrops.ForConfig(config);
+        SystemBackdrop = backdrop;
+        if (backdrop is TransparentBackdrop &&
+            Native.ConfigGet(config, "background", out ConfigColor bg) &&
+            Native.ConfigGet(config, "background-opacity", out double opacity))
+        {
+            byte alpha = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255);
+            Tabs.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(alpha, bg.R, bg.G, bg.B));
+        }
+        else
+        {
+            Tabs.ClearValue(Control.BackgroundProperty);
+        }
+    }
+
     internal void ApplyStyle()
     {
-        SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
+        ApplyBackdrop();
         Root.RequestedTheme = GhosttyRuntime.Style.Theme;
         if (!IsQuick) StyleCaptionButtons();
         foreach (var p in Panels) p.ApplyStyle();
