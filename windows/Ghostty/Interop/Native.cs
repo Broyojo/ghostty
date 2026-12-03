@@ -450,6 +450,20 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void ghostty_surface_text(nint surface, byte* text, nuint len);
     [DllImport(Lib)] public static extern byte ghostty_surface_mouse_button(nint surface, MouseState state, MouseButton button, Mods mods);
     [DllImport(Lib)] public static extern byte ghostty_surface_has_selection(nint surface);
+    [DllImport(Lib)] public static extern void ghostty_surface_preedit(nint surface, byte* text, nuint len);
+
+    /// <summary>Show (or with null, clear) composing text at the cursor.</summary>
+    public static void Preedit(nint surface, string? text)
+    {
+        if (surface == 0) return;
+        if (string.IsNullOrEmpty(text))
+        {
+            ghostty_surface_preedit(surface, null, 0);
+            return;
+        }
+        var b = System.Text.Encoding.UTF8.GetBytes(text);
+        fixed (byte* p = b) ghostty_surface_preedit(surface, p, (nuint)b.Length);
+    }
     [DllImport(Lib)] public static extern void ghostty_surface_mouse_pos(nint surface, double x, double y, Mods mods);
     [DllImport(Lib)] public static extern void ghostty_surface_mouse_scroll(nint surface, double x, double y, int scrollMods);
     [DllImport(Lib)] public static extern byte ghostty_surface_take_frame(nint surface, SurfaceFrame* frame);

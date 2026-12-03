@@ -61,6 +61,35 @@ internal sealed unsafe partial class TerminalView : UserControl
     private double _scale = 1.0;
     private char _pendingHighSurrogate;
 
+    // Key text from characters (see OnKey): the key waiting for its
+    // characters, and whether a dead key's accent is showing as preedit.
+    private InputKey? _pendingKey;
+    private string _pendingAccent = "";
+    private bool _composing;
+
+    /// <summary>The held key got no character: it was a dead key. Show its accent until the next key.</summary>
+    private void FlushPendingAsDead()
+    {
+        if (_pendingKey is not { } key) return;
+        _pendingKey = null;
+        _composing = true;
+        Native.Preedit(Surface, _pendingAccent);
+        key.Composing = 1;
+        Native.ghostty_surface_key(Surface, key);
+    }
+
+    private void EndComposing()
+    {
+        _composing = false;
+        Native.Preedit(Surface, null);
+    }
+
+    private void SendText(string text)
+    {
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+        fixed (byte* p = utf8) Native.ghostty_surface_text(Surface, p, (nuint)utf8.Length);
+    }
+
     /// <param name="inheritFrom">A surface whose config (cwd, font size) to inherit, or 0.</param>
     public TerminalView(nint inheritFrom, SurfaceContext context)
     {
@@ -355,6 +384,9 @@ internal sealed unsafe partial class TerminalView : UserControl
             Keycode = status.IsExtendedKey ? 0xE000u | status.ScanCode : status.ScanCode,
         };
 
+        // A held key that never got a character was a dead key.
+        if (_pendingKey != null) FlushPendingAsDead();
+
         byte* textUtf8 = stackalloc byte[32];
         if (down)
         {
@@ -372,19 +404,39 @@ internal sealed unsafe partial class TerminalView : UserControl
                 state[Win32.VK_RCONTROL] = 0;
             }
             var text = Win32.KeyText((uint)vk, status.ScanCode, state);
-            if (text != null && text[0] >= 0x20 && text[0] != 0x7f)
-            {
-                int n = System.Text.Encoding.UTF8.GetBytes(text, new Span<byte>(textUtf8, 31));
-                textUtf8[n] = 0;
-                key.Text = textUtf8;
-                // Shift (and AltGr) were used to produce the text.
-                key.ConsumedMods = key.Mods & (altGr ? Mods.Shift | Mods.Ctrl | Mods.Alt : Mods.Shift);
-            }
+            bool printable = text != null && text[0] >= 0x20 && text[0] != 0x7f;
 
             // The codepoint with no modifiers, used to match keybindings.
             byte* empty = stackalloc byte[256];
             var unshifted = Win32.KeyText((uint)vk, status.ScanCode, empty);
             if (unshifted is { Length: 1 }) key.UnshiftedCodepoint = unshifted[0];
+
+            bool plain = altGr || (key.Mods & (Mods.Ctrl | Mods.Alt)) == 0;
+            if (printable && plain)
+            {
+                // Typed text comes from the characters Windows produces for
+                // this key (CharacterReceived, next): with dead keys,
+                // TranslateMessage has already composed them ("é") or
+                // turned the key into a dead key before we see it, so
+                // ToUnicodeEx here can't know. Hold the key until then, and
+                // leave it unhandled so the characters come.
+                key.ConsumedMods = key.Mods & (altGr ? Mods.Shift | Mods.Ctrl | Mods.Alt : Mods.Shift);
+                _pendingKey = key;
+                _pendingAccent = text![0].ToString();
+                return;
+            }
+
+            // Anything else ends a dead-key composition.
+            if (_composing) EndComposing();
+
+            if (printable)
+            {
+                int n = System.Text.Encoding.UTF8.GetBytes(text!, new Span<byte>(textUtf8, 31));
+                textUtf8[n] = 0;
+                key.Text = textUtf8;
+                // Shift (and AltGr) were used to produce the text.
+                key.ConsumedMods = key.Mods & (altGr ? Mods.Shift | Mods.Ctrl | Mods.Alt : Mods.Shift);
+            }
         }
 
         Native.ghostty_surface_key(Surface, key);
@@ -396,7 +448,41 @@ internal sealed unsafe partial class TerminalView : UserControl
 
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (!ForTerminal(e)) return;
+        if (!ForTerminal(e) || Surface == 0) return;
+
+        if (e.KeyStatus.ScanCode != 0)
+        {
+            // A character from a key press: the held key's text, or (after
+            // a dead key that didn't combine, as in "'x") an extra one.
+            char ch = e.Character;
+            if (char.IsHighSurrogate(ch))
+            {
+                _pendingHighSurrogate = ch;
+                e.Handled = true;
+                return;
+            }
+            string chars = _pendingHighSurrogate != 0 ? $"{_pendingHighSurrogate}{ch}" : ch.ToString();
+            _pendingHighSurrogate = '\0';
+
+            if (_pendingKey is { } held)
+            {
+                _pendingKey = null;
+                if (_composing) EndComposing();
+                var utf8 = System.Text.Encoding.UTF8.GetBytes(chars + "\0");
+                fixed (byte* p = utf8)
+                {
+                    held.Text = p;
+                    Native.ghostty_surface_key(Surface, held);
+                }
+            }
+            else
+            {
+                SendText(chars);
+            }
+            e.Handled = true;
+            return;
+        }
+
         // Regular keys produce their text in OnKey. Only text with no key
         // press behind it (IME commits, VK_PACKET input) is sent here, and
         // such input never has a WM_KEYDOWN with a real key code.

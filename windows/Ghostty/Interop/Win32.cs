@@ -114,10 +114,16 @@ internal static unsafe class Win32
     /// changing the system's dead-key state (flag 4). Returns null for keys
     /// that produce no text and for dead keys.
     /// </summary>
-    public static string? KeyText(uint vk, uint scanCode, byte* state)
+    public static string? KeyText(uint vk, uint scanCode, byte* state) =>
+        KeyText(vk, scanCode, state, out _);
+
+    /// <summary>As above; <paramref name="dead"/> is set for a dead key, and the text is its accent.</summary>
+    public static string? KeyText(uint vk, uint scanCode, byte* state, out bool dead)
     {
         char* buf = stackalloc char[8];
         int n = ToUnicodeEx(vk, scanCode, state, buf, 8, 4, GetKeyboardLayout(0));
+        dead = n < 0;
+        if (dead) return new string(buf, 0, 1);
         return n > 0 ? new string(buf, 0, n) : null;
     }
 
