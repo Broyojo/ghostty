@@ -587,7 +587,13 @@ pub const Surface = struct {
             const cmd = std.mem.sliceTo(c_command, 0);
             if (cmd.len > 0) {
                 config.command = .{ .shell = cmd };
-                config.@"wait-after-command" = true;
+                // A command is usually a script whose output should stay
+                // on screen. The Windows app also starts interactive
+                // shells this way (its shell menu), which should close
+                // when they exit, so there it asks with wait_after_command.
+                if (comptime builtin.target.os.tag != .windows) {
+                    config.@"wait-after-command" = true;
+                }
             }
         }
 
