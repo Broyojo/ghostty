@@ -322,8 +322,23 @@ public sealed partial class MainWindow : Window
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int w = Math.Min((int)(1100 * scale), work.Width * 9 / 10);
         int h = Math.Min((int)(700 * scale), work.Height * 9 / 10);
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
-            work.X + (work.Width - w) / 2, work.Y + (work.Height - h) / 2, w, h));
+        int x = work.X + (work.Width - w) / 2, y = work.Y + (work.Height - h) / 2;
+
+        // Cascade from the newest window, like macOS, starting over at the
+        // top left when the next step wouldn't fit.
+        if (GhosttyRuntime.Windows.LastOrDefault(win => !ReferenceEquals(win, this)) is { } last)
+        {
+            int step = (int)(32 * scale);
+            var pos = last.AppWindow.Position;
+            x = pos.X + step;
+            y = pos.Y + step;
+            if (x + w > work.X + work.Width || y + h > work.Y + work.Height)
+            {
+                x = work.X + step;
+                y = work.Y + step;
+            }
+        }
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, w, h));
     }
 
     internal void ToggleFullscreen()
