@@ -605,13 +605,13 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
         bool,
         "emit-themes",
         "Install bundled iTerm2-Color-Schemes Ghostty themes",
-    ) orelse switch (target.result.os.tag) {
-        // There is no Windows app to install themes for, and asking for the
-        // themes package downloads and unpacks it on every build, whichever
-        // steps were requested. Some theme names (e.g. ones with a colon)
-        // aren't valid Windows file names, so unpacking it there fails and
-        // takes builds that never use the themes, such as
-        // `zig build test-lib-vt`, down with it.
+    ) orelse switch (b.graph.host.result.os.tag) {
+        // Asking for the themes package downloads and unpacks it on every
+        // build, whichever steps were requested. Some theme names (e.g. ones
+        // with a colon) aren't valid Windows file names, so unpacking it on
+        // a Windows host fails and takes builds that never use the themes,
+        // such as `zig build test-lib-vt`, down with it. Cross builds for
+        // Windows from elsewhere get them (for the Windows app).
         .windows => false,
         else => true,
     };

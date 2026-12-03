@@ -302,6 +302,10 @@ pub fn build(b: *std.Build) !void {
                 // library (ghostty.lib) and hosts can load "ghostty".
                 lib_shared.install("ghostty.dll");
                 lib_static.install("ghostty-internal-static.lib");
+
+                // The Windows app ships these next to the DLL, like the
+                // macOS app does with the xcframework build's.
+                if (resources) |v| v.install();
             } else {
                 lib_shared.install("ghostty-internal.so");
                 lib_static.install("ghostty-internal.a");
