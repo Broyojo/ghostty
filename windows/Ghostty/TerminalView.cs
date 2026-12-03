@@ -565,6 +565,12 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         // VK_PACKET/VK_PROCESSKEY and is delivered via CharacterReceived.
         if (vk == Win32.VK_PACKET || vk == Win32.VK_PROCESSKEY) return;
 
+        // Alt+F4 is Windows': WinUI closes the window whatever key handlers
+        // do, through the same path as close_window (MainWindow.OnClosing).
+        // If the terminal got it too, its default close_window binding
+        // would close this window and Windows the next one.
+        if (vk == (int)VirtualKey.F4 && (CurrentMods() & Mods.Alt) != 0) return;
+
         // Text an IME just finished goes before the key that finished it.
         Tsf.FlushPendingComposition();
         // Keys during a composition are the IME's (it passes on the ones
@@ -654,9 +660,8 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
 
         Native.ghostty_surface_key(Surface, key);
 
-        // The terminal consumes every key, including Tab and arrows, except
-        // Alt+F4, which closes the window as usual.
-        e.Handled = !(down && vk == (int)VirtualKey.F4 && (key.Mods & Mods.Alt) != 0);
+        // The terminal consumes every key, including Tab and arrows.
+        e.Handled = true;
     }
 
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)

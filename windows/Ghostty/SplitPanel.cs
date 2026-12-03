@@ -66,7 +66,14 @@ internal sealed class SplitPanel : Panel
     private SplitLeaf? _zoomed;
     private bool _active = true;
 
-    public MainWindow Window { get; }
+    public MainWindow Window { get; private set; }
+
+    /// <summary>Move this tab to another window (undo, tab tear-out).</summary>
+    internal void MoveToWindow(MainWindow window)
+    {
+        Window = window;
+        foreach (var v in Views) v.Window = window;
+    }
 
     /// <summary>The terminal that last had focus in this tab.</summary>
     public TerminalView? Focused { get; private set; }
@@ -121,11 +128,17 @@ internal sealed class SplitPanel : Panel
         return branch;
     }
 
-    /// <summary>Take a terminal out of the tree; its sibling takes its place.</summary>
-    public void Remove(TerminalView view)
+    /// <summary>Where a removed terminal was, to put it back (undo): beside Sibling.</summary>
+    internal sealed record RemovedSplit(SplitNode Sibling, bool ViewFirst, bool Horizontal, double Ratio);
+
+    /// <summary>
+    /// Take a terminal out of the tree; its sibling takes its place.
+    /// Returns where it was, or null if it was the only one.
+    /// </summary>
+    public RemovedSplit? Remove(TerminalView view)
     {
         var leaf = FindLeaf(view);
-        if (leaf == null) return;
+        if (leaf == null) return null;
 
         Children.Remove(view);
         view.GotFocus -= OnViewGotFocus;
@@ -137,10 +150,11 @@ internal sealed class SplitPanel : Panel
         {
             _root = null;
             Focused = null;
-            return;
+            return null;
         }
 
         var sibling = parent.First == leaf ? parent.Second : parent.First;
+        var removed = new RemovedSplit(sibling, parent.First == leaf, parent.Horizontal, parent.Ratio);
         Replace(parent, sibling);
         if (parent.Divider != null) Children.Remove(parent.Divider);
 
@@ -154,6 +168,43 @@ internal sealed class SplitPanel : Panel
         }
         UpdateDimming();
         InvalidateArrange();
+        return removed;
+    }
+
+    /// <summary>
+    /// Put a removed terminal back where it was. False if the place is
+    /// gone (its sibling was closed since).
+    /// </summary>
+    public bool Restore(TerminalView view, RemovedSplit removed)
+    {
+        if (!Contains(removed.Sibling)) return false;
+        var leaf = new SplitLeaf(view);
+        var branch = new SplitBranch
+        {
+            Horizontal = removed.Horizontal,
+            First = removed.ViewFirst ? leaf : removed.Sibling,
+            Second = removed.ViewFirst ? removed.Sibling : leaf,
+            Ratio = removed.Ratio,
+        };
+        Replace(removed.Sibling, branch);
+        leaf.Parent = branch;
+        removed.Sibling.Parent = branch;
+        branch.Divider = new SplitDivider(this, branch);
+        Children.Add(branch.Divider);
+
+        Adopt(view);
+        SetZoom(null);
+        SetFocused(view);
+        if (_active) view.Focus(FocusState.Programmatic);
+        InvalidateArrange();
+        return true;
+    }
+
+    private bool Contains(SplitNode node)
+    {
+        var n = node;
+        while (n.Parent != null) n = n.Parent;
+        return ReferenceEquals(n, _root);
     }
 
     private void Replace(SplitNode old, SplitNode replacement)

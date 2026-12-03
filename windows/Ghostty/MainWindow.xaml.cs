@@ -59,7 +59,11 @@ public sealed partial class MainWindow : Window
         {
             foreach (var v in Views) v.SetWindowVisible(e.Visible);
         };
-        Closed += (_, _) => CloseAllTabs();
+        Closed += (_, _) =>
+        {
+            IsClosed = true;
+            CloseAllTabs();
+        };
         Activated += (_, _) => { if (!_shown) { _shown = true; Log.Startup("window shown"); } };
     }
 
@@ -127,10 +131,29 @@ public sealed partial class MainWindow : Window
         AddTab(NewView(inheritFrom, context));
     }
 
+    /// <summary>The window has closed for good.</summary>
+    public bool IsClosed { get; private set; }
+
     /// <summary>Add a tab with the given terminal; returns its split panel.</summary>
     internal SplitPanel AddTab(TerminalView first)
     {
-        var panel = new SplitPanel(this, first) { Visibility = Visibility.Collapsed };
+        var panel = new SplitPanel(this, first);
+        AttachPanel(panel, -1);
+        return panel;
+    }
+
+    /// <summary>Put a tab (back) into this window at an index (undo, moving tabs).</summary>
+    internal void InsertTab(SplitPanel panel, int index)
+    {
+        panel.MoveToWindow(this);
+        AttachPanel(panel, index);
+    }
+
+    internal bool HasTab(SplitPanel panel) => ItemFor(panel) != null;
+
+    private void AttachPanel(SplitPanel panel, int index)
+    {
+        panel.Visibility = Visibility.Collapsed;
         var item = new TabViewItem { Header = panel.Title, Tag = panel };
         // Clicking a tab focuses its header; hand focus back to the terminal.
         item.GotFocus += (_, _) =>
@@ -145,13 +168,60 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(SelectedPanel, panel)) Title = panel.Title;
         };
         TerminalHost.Children.Add(panel);
-        Tabs.TabItems.Add(item);
+        if (index < 0 || index > Tabs.TabItems.Count) Tabs.TabItems.Add(item);
+        else Tabs.TabItems.Insert(index, item);
         Tabs.SelectedItem = item;
         UpdateTabStrip();
         // A TabView that has never been shown (the quick terminal's, while
         // it has one tab) doesn't raise SelectionChanged.
         ShowSelected();
-        return panel;
+    }
+
+    /// <summary>
+    /// Take a tab out of this window without closing its terminals (they
+    /// stop rendering). Returns where it was. A window left empty closes.
+    /// </summary>
+    internal int DetachTab(SplitPanel panel)
+    {
+        var item = ItemFor(panel);
+        int index = item != null ? Tabs.TabItems.IndexOf(item) : -1;
+        foreach (var v in panel.Views) v.SetVisible(false);
+        TerminalHost.Children.Remove(panel);
+        if (item != null) Tabs.TabItems.Remove(item);
+        UpdateTabStrip();
+        if (Tabs.TabItems.Count == 0) CloseForGood();
+        return index;
+    }
+
+    /// <summary>Close a tab so that it can be undone for a while (see Undo).</summary>
+    internal void CloseTabUndoably(SplitPanel panel)
+    {
+        int index = DetachTab(panel);
+        Undo.Push(new Undo.TabEntry(this, panel, index));
+    }
+
+    /// <summary>
+    /// Close one terminal so that it can be undone: its split, or its tab
+    /// if it's the last one there. A terminal whose process has exited
+    /// just closes.
+    /// </summary>
+    internal void CloseSurfaceUndoably(TerminalView view)
+    {
+        var panel = view.Panel;
+        if (panel == null || view.Surface == 0 || Native.ghostty_surface_process_exited(view.Surface) != 0)
+        {
+            CloseSurface(view);
+            return;
+        }
+        if (panel.Views.Count() == 1)
+        {
+            CloseTabUndoably(panel);
+            return;
+        }
+        var removed = panel.Remove(view);
+        view.SetVisible(false);
+        if (removed != null) Undo.Push(new Undo.SplitEntry(panel, view, removed));
+        else view.Close();
     }
 
     /// <summary>The quick terminal only shows its tab strip once there's more than one tab.</summary>
@@ -160,7 +230,6 @@ public sealed partial class MainWindow : Window
         if (IsQuick) Tabs.Visibility = Tabs.TabItems.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Close one terminal: its split, or its tab if it's the last one there.</summary>
     /// <summary>close_surface: with confirm, ask first (a process is still running).</summary>
     internal async void RequestCloseSurface(TerminalView view, bool confirm)
     {
@@ -169,9 +238,10 @@ public sealed partial class MainWindow : Window
                 "The terminal still has a running process. If you close the terminal the process will be killed.",
                 "Close"))
             return;
-        CloseSurface(view);
+        CloseSurfaceUndoably(view);
     }
 
+    /// <summary>Close one terminal for good: its split, or its tab if it's the last one there.</summary>
     internal void CloseSurface(TerminalView view)
     {
         var panel = view.Panel;
@@ -188,11 +258,7 @@ public sealed partial class MainWindow : Window
         var item = ItemFor(panel);
         if (item != null) Tabs.TabItems.Remove(item);
         UpdateTabStrip();
-        if (Tabs.TabItems.Count == 0)
-        {
-            _closeConfirmed = true;
-            Close();
-        }
+        if (Tabs.TabItems.Count == 0) CloseForGood();
     }
 
     /// <summary>close_tab: close tabs, asking first if any has a running process.</summary>
@@ -222,7 +288,7 @@ public sealed partial class MainWindow : Window
                     "Close"))
                 return;
         }
-        foreach (var p in closing) RemoveTab(p);
+        foreach (var p in closing) CloseTabUndoably(p);
     }
 
     private static bool NeedsConfirm(TerminalView v) =>
@@ -260,7 +326,7 @@ public sealed partial class MainWindow : Window
                 "The terminal still has a running process. If you close the tab the process will be killed.",
                 "Close"))
             return;
-        RemoveTab(panel);
+        CloseTabUndoably(panel);
     }
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
@@ -472,24 +538,68 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    private bool _forGood;
+
+    /// <summary>Close for real: no confirmation, no undo.</summary>
+    internal void CloseForGood()
     {
-        if (!_closeConfirmed && Views.Any(NeedsConfirm))
+        if (_forGood) return;
+        _forGood = true;
+        _closeConfirmed = true;
+        // If it's the last window, the app quits with it.
+        GhosttyRuntime.WindowClosing(this);
+        Close();
+    }
+
+    /// <summary>Show a window hidden for undo again.</summary>
+    internal void Reopen()
+    {
+        _closeConfirmed = false;
+        if (!GhosttyRuntime.Windows.Contains(this)) GhosttyRuntime.Windows.Add(this);
+        AppWindow.Show();
+        Activate();
+        FocusCurrentTerminal();
+    }
+
+    /// <summary>
+    /// The title bar's close button, Alt+F4 and the system menu: handled
+    /// like close_window. (Closing from code with Close() raises no
+    /// Closing event, so close_window goes to RequestClose directly.)
+    /// </summary>
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_forGood) return;
+        args.Cancel = true;
+        RequestClose();
+    }
+
+    /// <summary>
+    /// Close this window as the user asked: confirm if processes are
+    /// running; then, with other windows open, keep this one hidden (its
+    /// terminals running) so that closing it can be undone. Closing the
+    /// last window quits, so that one really closes.
+    /// </summary>
+    internal async void RequestClose()
+    {
+        if (_forGood || !AppWindow.IsVisible) return;
+
+        if (!_closeConfirmed && Views.Any(NeedsConfirm) && !await ConfirmAsync(
+                "Close Window?",
+                "All terminal sessions in this window will be terminated.",
+                "Close"))
+            return;
+
+        if (!IsQuick && GhosttyRuntime.Windows.Any(w => !ReferenceEquals(w, this) && !w.IsQuick))
         {
-            args.Cancel = true;
-            if (await ConfirmAsync(
-                    "Close Window?",
-                    "All terminal sessions in this window will be terminated.",
-                    "Close"))
-            {
-                _closeConfirmed = true;
-                Close();
-            }
+            _closeConfirmed = false;
+            AppWindow.Hide();
+            GhosttyRuntime.Windows.Remove(this);
+            GhosttyRuntime.ActivateLastWindow();
+            Undo.Push(new Undo.WindowEntry(this));
             return;
         }
 
-        // Closing for real. If it's the last window, the app quits with it.
-        GhosttyRuntime.WindowClosing(this);
+        CloseForGood();
     }
 
     /// <summary>

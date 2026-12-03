@@ -440,6 +440,7 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void* ghostty_surface_userdata(nint surface);
     [DllImport(Lib)] public static extern SurfaceConfig ghostty_surface_inherited_config(nint surface, SurfaceContext context);
     [DllImport(Lib)] public static extern byte ghostty_surface_needs_confirm_quit(nint surface);
+    [DllImport(Lib)] public static extern byte ghostty_surface_process_exited(nint surface);
     [DllImport(Lib)] public static extern void ghostty_surface_request_close(nint surface);
     [DllImport(Lib)] public static extern void ghostty_surface_set_size(nint surface, uint width, uint height);
     [DllImport(Lib)] public static extern void ghostty_surface_set_content_scale(nint surface, double x, double y);

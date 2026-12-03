@@ -180,6 +180,7 @@ internal static unsafe partial class GhosttyRuntime
     public static void Quit()
     {
         _quitting = true;
+        Undo.DiscardAll();
         foreach (var w in Windows.ToArray()) w.CloseAllTabs();
         if (App != 0)
         {
@@ -247,7 +248,7 @@ internal static unsafe partial class GhosttyRuntime
                 return true;
 
             case ActionTag.CloseWindow:
-                window?.Close();
+                window?.RequestClose();
                 return window != null;
 
             case ActionTag.CloseAllWindows:
@@ -394,6 +395,12 @@ internal static unsafe partial class GhosttyRuntime
             case ActionTag.ShowChildExited:
                 // Leave the surface open so the "process exited" message shows.
                 return false;
+
+            case ActionTag.Undo:
+                return Undo.UndoLast();
+
+            case ActionTag.Redo:
+                return Undo.RedoLast();
 
             case ActionTag.CheckForUpdates:
                 _ = Updater.CheckAsync(manual: true);
