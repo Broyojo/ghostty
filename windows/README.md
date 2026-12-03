@@ -44,7 +44,6 @@ Working:
 
 Not yet:
 
-- Custom shaders (`custom-shader`) with the Direct3D renderer
 
 ## Installing
 
