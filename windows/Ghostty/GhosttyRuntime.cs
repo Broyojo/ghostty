@@ -486,7 +486,8 @@ internal static unsafe class GhosttyRuntime
     {
         var view = TerminalView.FromUserdata(userdata);
         if (view == null) return;
-        _dispatcher?.TryEnqueue(() => view.Window?.CloseSurface(view));
+        bool confirm = processAlive != 0;
+        _dispatcher?.TryEnqueue(() => view.Window?.RequestCloseSurface(view, confirm));
     }
 }
 

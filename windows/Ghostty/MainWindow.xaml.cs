@@ -104,6 +104,17 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Close one terminal: its split, or its tab if it's the last one there.</summary>
+    /// <summary>close_surface: with confirm, ask first (a process is still running).</summary>
+    internal async void RequestCloseSurface(TerminalView view, bool confirm)
+    {
+        if (confirm && !await ConfirmAsync(
+                "Close Terminal?",
+                "The terminal still has a running process. If you close the terminal the process will be killed.",
+                "Close"))
+            return;
+        CloseSurface(view);
+    }
+
     internal void CloseSurface(TerminalView view)
     {
         var panel = view.Panel;
@@ -127,7 +138,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal void CloseTabs(TerminalView view, CloseTabMode mode)
+    /// <summary>close_tab: close tabs, asking first if any has a running process.</summary>
+    internal async void CloseTabs(TerminalView view, CloseTabMode mode)
     {
         var panels = Panels.ToList();
         int index = view.Panel == null ? -1 : panels.IndexOf(view.Panel);
@@ -138,8 +150,26 @@ public sealed partial class MainWindow : Window
             CloseTabMode.Right => panels.Skip(index + 1),
             _ => new[] { panels[index] },
         };
-        foreach (var p in toClose.ToList()) RemoveTab(p);
+        var closing = toClose.ToList();
+        if (closing.Count == 0) return;
+
+        bool running = closing.Any(p => p.Views.Any(NeedsConfirm));
+        if (running)
+        {
+            bool one = closing.Count == 1;
+            if (!await ConfirmAsync(
+                    one ? "Close Tab?" : "Close Tabs?",
+                    one
+                        ? "The terminal still has a running process. If you close the tab the process will be killed."
+                        : "A terminal still has a running process. If you close these tabs the process will be killed.",
+                    "Close"))
+                return;
+        }
+        foreach (var p in closing) RemoveTab(p);
     }
+
+    private static bool NeedsConfirm(TerminalView v) =>
+        v.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(v.Surface) != 0;
 
     internal void CloseAllTabs()
     {
@@ -168,8 +198,10 @@ public sealed partial class MainWindow : Window
     private async void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
         if (args.Tab.Tag is not SplitPanel panel) return;
-        bool running = panel.Views.Any(v => v.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(v.Surface) != 0);
-        if (running && !await ConfirmAsync("Close this tab?", "A process is still running in this tab.", "Close"))
+        if (panel.Views.Any(NeedsConfirm) && !await ConfirmAsync(
+                "Close Tab?",
+                "The terminal still has a running process. If you close the tab the process will be killed.",
+                "Close"))
             return;
         RemoveTab(panel);
     }
@@ -362,18 +394,37 @@ public sealed partial class MainWindow : Window
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (_closeConfirmed) return;
-        bool running = Views.Any(v => v.Surface != 0 && Native.ghostty_surface_needs_confirm_quit(v.Surface) != 0);
-        if (!running) return;
+        if (!Views.Any(NeedsConfirm)) return;
 
         args.Cancel = true;
-        if (await ConfirmAsync("Close this window?", "Processes are still running in this window.", "Close"))
+        if (await ConfirmAsync(
+                "Close Window?",
+                "All terminal sessions in this window will be terminated.",
+                "Close"))
         {
             _closeConfirmed = true;
             Close();
         }
     }
 
+    private bool _dialogOpen;
+
+    /// <summary>Ask to confirm. Only one dialog can be open at a time; asking again while one is up says no.</summary>
     private async Task<bool> ConfirmAsync(string title, string message, string verb)
+    {
+        if (_dialogOpen) return false;
+        _dialogOpen = true;
+        try
+        {
+            return await ShowConfirmAsync(title, message, verb);
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    private async Task<bool> ShowConfirmAsync(string title, string message, string verb)
     {
         var dialog = new ContentDialog
         {
