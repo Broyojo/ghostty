@@ -90,8 +90,8 @@ internal static class QuickTerminal
     private static (RectInt32 Hidden, RectInt32 Shown) Frames()
     {
         var config = GhosttyRuntime.Config;
-        string position = ConfigString(config, "quick-terminal-position") ?? "top";
-        string screen = ConfigString(config, "quick-terminal-screen") ?? "main";
+        string position = Native.ConfigGetString(config, "quick-terminal-position") ?? "top";
+        string screen = Native.ConfigGetString(config, "quick-terminal-screen") ?? "main";
         Native.ConfigGet(config, "quick-terminal-size", out Size size);
 
         var area = screen == "mouse" && Win32.GetCursorPos(out var p)
@@ -133,9 +133,6 @@ internal static class QuickTerminal
             _ => (new(cx, work.Y - h, w, h), new(cx, work.Y, w, h)),
         };
     }
-
-    private static unsafe string? ConfigString(nint config, string key) =>
-        Native.ConfigGet(config, key, out nint p) && p != 0 ? Native.Utf8((byte*)p) : null;
 
     /// <summary>Slide between two rectangles over quick-terminal-animation-duration.</summary>
     private static void Animate(RectInt32 from, RectInt32 to, Action? onDone)

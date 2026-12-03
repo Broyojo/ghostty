@@ -390,8 +390,12 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.InitialSize:
             case ActionTag.KeySequence:
             case ActionTag.KeyTable:
-            case ActionTag.SelectionChanged:
             case ActionTag.Scrollbar:
+                // ghostty_action_scrollbar_s: total, offset, len (u64s).
+                view?.SetScrollbar((ulong)action.Nint8, (ulong)action.Size16, (ulong)action.Size2);
+                return view != null;
+
+            case ActionTag.SelectionChanged:
             case ActionTag.CommandFinished:
                 // Informational; nothing to do yet.
                 return false;

@@ -475,6 +475,10 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void ghostty_surface_deny_clipboard_request(nint surface, void* state);
 
     /// <summary>Read a NUL-terminated UTF-8 string from libghostty.</summary>
+    /// <summary>A string (or enum) config value.</summary>
+    public static string? ConfigGetString(nint config, string key) =>
+        ConfigGet(config, key, out nint p) && p != 0 ? Utf8((byte*)p) : null;
+
     public static string? Utf8(byte* s) =>
         s == null ? null : Marshal.PtrToStringUTF8((nint)s);
 }

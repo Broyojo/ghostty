@@ -41,6 +41,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     };
     private readonly Border _link;
     private readonly SearchBar _search;
+    private readonly TerminalScroller _scroller;
 
     private readonly Image _image = new()
     {
@@ -150,6 +151,8 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         var root = new Grid();
         root.Children.Add(_image);
         root.Children.Add(_dim);
+        _scroller = new TerminalScroller(this);
+        root.Children.Add(_scroller.Bar);
         _link = Themed.Chip();
         _link.Child = _linkText;
         _link.Padding = new Thickness(6, 2, 6, 2);
@@ -194,6 +197,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         Drop += OnDrop;
 
         PointerMoved += OnPointerMoved;
+        PointerExited += (_, _) => _scroller.PointerAt(0);
         PointerPressed += OnPointerButton;
         PointerReleased += OnPointerButton;
         PointerWheelChanged += OnPointerWheel;
@@ -604,8 +608,12 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     {
         if (Surface == 0) return;
         var p = e.GetCurrentPoint(this).Position;
+        _scroller.PointerAt(p.X);
         Native.ghostty_surface_mouse_pos(Surface, p.X, p.Y, CurrentMods());
     }
+
+    /// <summary>The scrollbar action: where the viewport is in the scrollback.</summary>
+    public void SetScrollbar(ulong total, ulong offset, ulong len) => _scroller.Set(total, offset, len);
 
     private void OnPointerButton(object sender, PointerRoutedEventArgs e)
     {
