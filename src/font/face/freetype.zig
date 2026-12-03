@@ -164,8 +164,13 @@ pub const Face = struct {
             if (entry.name_id == freetype.c.TT_NAME_ID_FONT_FAMILY) {
                 const string = entry.string[0..entry.string_len];
                 // There are other encodings that are something other than UTF-8
-                // but this is one we've seen "in the wild" so far.
-                if (entry.platform_id == freetype.c.TT_PLATFORM_MICROSOFT and entry.encoding_id == freetype.c.TT_MS_ID_UNICODE_CS) skip: {
+                // but these are the ones we've seen "in the wild" so far: names
+                // for the Microsoft platform (Unicode BMP) and the Unicode
+                // platform are both UTF-16BE.
+                const utf16be = (entry.platform_id == freetype.c.TT_PLATFORM_MICROSOFT and
+                    entry.encoding_id == freetype.c.TT_MS_ID_UNICODE_CS) or
+                    entry.platform_id == freetype.c.TT_PLATFORM_APPLE_UNICODE;
+                if (utf16be) skip: {
                     if (string.len % 2 != 0) break :skip;
                     if (string.len > 1024) break :skip;
                     var tmp: [512]u16 = undefined;
