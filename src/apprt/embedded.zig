@@ -15,6 +15,7 @@ const global = @import("../global.zig");
 const input = @import("../input.zig");
 const internal_os = @import("../os/main.zig");
 const renderer = @import("../renderer.zig");
+const build_config = @import("../build_config.zig");
 const terminal = @import("../terminal/main.zig");
 const CoreApp = @import("../App.zig");
 const CoreInspector = @import("../inspector/main.zig").Inspector;
@@ -2044,6 +2045,15 @@ pub const CAPI = struct {
     /// to the pty and the renderer.
     export fn ghostty_surface_set_size(surface: *Surface, w: u32, h: u32) void {
         surface.updateSize(w, h);
+    }
+
+    /// The Direct3D 11 renderer's swap chain (an IDXGISwapChain1*), for the
+    /// host to show in a SwapChainPanel (ISwapChainPanelNative::SetSwapChain)
+    /// or similar. The surface owns it; it lives as long as the surface.
+    /// NULL for other renderers.
+    export fn ghostty_surface_swap_chain(surface: *Surface) ?*anyopaque {
+        if (comptime build_config.renderer != .direct3d11) return null;
+        return surface.core_surface.renderer.api.swapChain();
     }
 
     /// Take the latest rendered frame, if a new one is ready since the
