@@ -1,10 +1,23 @@
-# Builds the Windows app (windows/Ghostty) on GitHub-hosted runners.
-# Fork only: upstream's workflows run on its own Namespace runners.
+# Builds the Windows app (windows/Ghostty) on GitHub-hosted runners, and
+# releases it. Fork only: upstream's workflows run on its own Namespace
+# runners.
+#
+# Every build makes an installer (Setup.exe, with Velopack) and a portable
+# zip as workflow artifacts. Releases go to this repository's GitHub
+# Releases, which installed copies update from:
+#
+#   * A tag like windows-v0.1.0 publishes that version on the stable
+#     channel. The Windows app has its own version (windows/VERSION),
+#     separate from Ghostty's, and its own tags, so upstream's v* tags in
+#     this fork never trigger a release.
+#   * Pushes to `windows` replace the rolling "windows-tip" pre-release
+#     (tip channel), once the repository variable PUBLISH_TIP is true.
 name: Windows App
 
 on:
   push:
     branches: [windows]
+    tags: ["windows-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -61,10 +74,97 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          # Tags name their version (windows-v0.1.0); other builds are tip
+          # builds of the next version (0.1.0-tip.123, which sorts before
+          # 0.1.0).
+          if [[ "$GITHUB_REF" == refs/tags/windows-v* ]]; then
+            version="${GITHUB_REF_NAME#windows-v}"
+            channel=stable
+          else
+            version="$(tr -d '[:space:]' < windows/VERSION)-tip.$GITHUB_RUN_NUMBER"
+            channel=tip
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "Version $version on the $channel channel"
+
       - name: Publish
-        run: dotnet publish windows/Ghostty/Ghostty.csproj -c Release -o publish
+        run: dotnet publish windows/Ghostty/Ghostty.csproj -c Release -o publish -p:Version=${{ steps.version.outputs.version }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: Ghostty-windows-x64
           path: publish
+
+      - name: Package (installer, portable zip, update feed)
+        shell: bash
+        run: |
+          dotnet tool install -g vpk --version 1.2.161
+          vpk pack \
+            --packId GhosttyWindows \
+            --packVersion "${{ steps.version.outputs.version }}" \
+            --packDir publish \
+            --mainExe GhosttyWindows.exe \
+            --channel "${{ steps.version.outputs.channel }}" \
+            --runtime win-x64 \
+            --packTitle "Ghostty for Windows (unofficial)" \
+            --packAuthors "Ghostty for Windows contributors" \
+            --icon dist/windows/ghostty.ico \
+            --aumid Ghostty.Windows \
+            --shortcuts StartMenuRoot \
+            --outputDir releases
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ghostty-windows-release
+          path: releases
+
+  release:
+    name: Release
+    needs: app
+    # Tags always; tip builds only once PUBLISH_TIP is turned on.
+    if: >-
+      github.event_name == 'push' && (
+        startsWith(github.ref, 'refs/tags/windows-v') ||
+        (github.ref == 'refs/heads/windows' && vars.PUBLISH_TIP == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ghostty-windows-release
+          path: releases
+
+      # A signed record that these files came from this repository's CI,
+      # for `gh attestation verify`. (Not Windows code signing; that comes
+      # later, from SignPath.)
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: releases/*
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Unofficial Windows build of Ghostty from this fork; see windows/README.md. Not supported by the Ghostty project. Download GhosttyWindows-*-Setup.exe to install (it updates itself), or the Portable zip. The files aren't code-signed yet, so Windows SmartScreen will warn: choose More info, then Run anyway."
+          if [[ "$GITHUB_REF" == refs/tags/windows-v* ]]; then
+            gh release create "$GITHUB_REF_NAME" releases/* \
+              --title "Ghostty for Windows ${GITHUB_REF_NAME#windows-v}" \
+              --notes "$notes"
+          else
+            # The rolling tip release: replace it, and move its tag here.
+            gh release delete windows-tip --yes --cleanup-tag || true
+            gh release create windows-tip releases/* \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Ghostty for Windows Tip" \
+              --notes "Built from $GITHUB_SHA on the windows branch. $notes"
+          fi
