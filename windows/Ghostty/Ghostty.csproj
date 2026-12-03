@@ -37,6 +37,12 @@
     <LangVersion>latest</LangVersion>
     <!-- Program.cs starts the UI thread itself, with a bigger stack. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- Which OpenConsole.exe builds to ship. The ConPTY package works this
+         out from the platform, but too early for a C# project to have set
+         it. x64 builds can also run on ARM64, where conpty.dll starts the
+         native ARM64 console host. -->
+    <ConptyRequiresx64Host Condition="'$(PlatformTarget)' == 'x64'">true</ConptyRequiresx64Host>
+    <ConptyRequiresARM64Host>true</ConptyRequiresARM64Host>
     <GhosttyLibDir Condition="'$(GhosttyLibDir)' == ''">$(MSBuildThisFileDirectory)..\..\zig-out\lib</GhosttyLibDir>
     <GhosttyShareDir Condition="'$(GhosttyShareDir)' == ''">$(MSBuildThisFileDirectory)..\..\zig-out\share</GhosttyShareDir>
   </PropertyGroup>
@@ -48,6 +54,10 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <!-- conpty.dll and OpenConsole.exe, the console host Windows Terminal
+         ships: much faster than the one in Windows, and with its fixes.
+         libghostty uses it when it's next to the exe. -->
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
   </ItemGroup>
 
   <ItemGroup>
