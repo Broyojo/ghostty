@@ -359,14 +359,20 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     // -----------------------------------------------------------------------
     // Rendering
 
+    private nint _swapChain;
+
     /// <summary>Show the renderer's swap chain (ISwapChainPanelNative::SetSwapChain).</summary>
     private void AttachSwapChain(nint swapChain)
     {
-        // Hit-testable: it's what the mouse lands on (see ForTerminal).
-        // Transparent until the first frame, like the image it replaces.
-        _panel = new SwapChainPanel();
-        ((Grid)Content).Children.Insert(0, _panel);
-        _image.Visibility = Visibility.Collapsed;
+        if (_panel == null)
+        {
+            // Hit-testable: it's what the mouse lands on (see ForTerminal).
+            // Transparent until the first frame, like the image it replaces.
+            _panel = new SwapChainPanel();
+            ((Grid)Content).Children.Insert(0, _panel);
+            _image.Visibility = Visibility.Collapsed;
+        }
+        _swapChain = swapChain;
 
         nint unknown = WinRT.MarshalInspectable<SwapChainPanel>.FromManaged(_panel);
         try
@@ -394,9 +400,31 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         }
     }
 
+    /// <summary>
+    /// After the GPU device was lost (a driver update, a GPU reset), the
+    /// renderer has a new swap chain: show it.
+    /// </summary>
+    public void RendererHealthChanged()
+    {
+        if (Surface == 0 || _panel == null) return;
+        nint swapChain = Native.ghostty_surface_swap_chain(Surface);
+        if (swapChain != 0 && swapChain != _swapChain)
+        {
+            Log.Info("renderer has a new swap chain; showing it");
+            AttachSwapChain(swapChain);
+        }
+    }
+
     public void PresentLatestFrame()
     {
-        if (Surface == 0 || _panel != null) return;
+        if (Surface == 0) return;
+        // Direct3D presents by itself; a render notification only means
+        // there may be a new swap chain (after the device was lost).
+        if (_panel != null)
+        {
+            RendererHealthChanged();
+            return;
+        }
         SurfaceFrame frame;
         if (Native.ghostty_surface_take_frame(Surface, &frame) == 0) return;
         try

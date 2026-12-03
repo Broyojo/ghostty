@@ -408,9 +408,12 @@ internal static unsafe partial class GhosttyRuntime
                 view?.SetScrollbar((ulong)action.Nint8, (ulong)action.Size16, (ulong)action.Size2);
                 return view != null;
 
+            case ActionTag.RendererHealth:
+                view?.RendererHealthChanged();
+                return view != null;
+
             case ActionTag.QuitTimer:
             case ActionTag.CellSize:
-            case ActionTag.RendererHealth:
             case ActionTag.ColorChange:
             case ActionTag.SizeLimit:
             case ActionTag.InitialSize:
