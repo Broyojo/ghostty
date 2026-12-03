@@ -35,10 +35,8 @@ const Renderer = rendererpkg.GenericRenderer(Direct3D11);
 
 const log = std.log.scoped(.d3d11);
 
-/// Custom shaders aren't supported by this renderer yet; the generic
-/// renderer skips them (with a warning) instead of drawing nothing.
-pub const custom_shaders_supported = false;
-pub const custom_shader_target: shadertoy.Target = .glsl;
+/// Custom shaders are translated to HLSL (shadertoy.zig).
+pub const custom_shader_target: shadertoy.Target = .hlsl;
 /// Like Metal, textures have their origin at the top left.
 pub const custom_shader_y_is_down = true;
 

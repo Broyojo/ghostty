@@ -34,12 +34,27 @@ const Entry = enum {
 var compiled: std.EnumArray(Entry, ?[]const u8) = .initFill(null);
 var compile_mutex: std.Io.Mutex = .init;
 
+/// The bytecode for one of our entry points, compiled on first use and
+/// kept for the life of the process.
 fn bytecode(entry: Entry) ![]const u8 {
     compile_mutex.lockUncancelable(global.io());
     defer compile_mutex.unlock(global.io());
     if (compiled.get(entry)) |code| return code;
 
-    const compile = com.loadD3DCompile() orelse {
+    const code = try compile(std.heap.page_allocator, source, "shaders.hlsl", @tagName(entry), entry.target());
+    compiled.set(entry, code);
+    return code;
+}
+
+/// Compile HLSL with Windows' compiler. The caller owns the bytecode.
+fn compile(
+    alloc: Allocator,
+    hlsl: []const u8,
+    name: [:0]const u8,
+    entry: [:0]const u8,
+    target: [:0]const u8,
+) ![]const u8 {
+    const d3dcompile = com.loadD3DCompile() orelse {
         log.err("d3dcompiler_47.dll is missing; can't compile shaders", .{});
         return error.NoShaderCompiler;
     };
@@ -47,14 +62,14 @@ fn bytecode(entry: Entry) ![]const u8 {
     const D3DCOMPILE_OPTIMIZATION_LEVEL3 = 1 << 15;
     var code: ?*com.ID3DBlob = null;
     var errors: ?*com.ID3DBlob = null;
-    const hr = compile(
-        source.ptr,
-        source.len,
-        "shaders.hlsl",
+    const hr = d3dcompile(
+        hlsl.ptr,
+        hlsl.len,
+        name,
         null,
         null,
-        @tagName(entry),
-        entry.target(),
+        entry,
+        target,
         D3DCOMPILE_OPTIMIZATION_LEVEL3,
         0,
         &code,
@@ -64,14 +79,10 @@ fn bytecode(entry: Entry) ![]const u8 {
     defer com.release(code);
     if (hr < 0 or code == null) {
         const message = if (errors) |e| e.bytes() else "";
-        log.err("compiling {s} failed hr=0x{x:0>8}: {s}", .{ @tagName(entry), @as(u32, @bitCast(hr)), message });
+        log.err("compiling {s} ({s}) failed hr=0x{x:0>8}: {s}", .{ name, entry, @as(u32, @bitCast(hr)), message });
         return error.ShaderCompileFailed;
     }
-
-    // Kept for the life of the process.
-    const copy = try std.heap.page_allocator.dupe(u8, code.?.bytes());
-    compiled.set(entry, copy);
-    return copy;
+    return try alloc.dupe(u8, code.?.bytes());
 }
 
 pub const PipelineCollection = struct {
@@ -84,7 +95,7 @@ pub const PipelineCollection = struct {
 
 pub const Shaders = struct {
     pipelines: PipelineCollection,
-    /// Custom shaders: not supported by this renderer yet.
+    /// Custom shaders, in order.
     post_pipelines: []const Pipeline = &.{},
     defunct: bool = false,
 
@@ -98,9 +109,6 @@ pub const Shaders = struct {
         device: *com.ID3D11Device,
         post_shaders: []const [:0]const u8,
     ) !Shaders {
-        _ = alloc;
-        _ = post_shaders;
-
         const bg_color = try pipeline(device, null, .full_screen_vs, .bg_color_ps, .per_vertex, false);
         errdefer bg_color.deinit();
         const cell_bg = try pipeline(device, null, .full_screen_vs, .cell_bg_ps, .per_vertex, true);
@@ -110,25 +118,66 @@ pub const Shaders = struct {
         const image = try pipeline(device, Image, .image_vs, .image_ps, .per_instance, true);
         errdefer image.deinit();
         const bg_image = try pipeline(device, BgImage, .bg_image_vs, .bg_image_ps, .per_instance, true);
+        errdefer bg_image.deinit();
 
-        return .{ .pipelines = .{
-            .bg_color = bg_color,
-            .cell_bg = cell_bg,
-            .cell_text = cell_text,
-            .image = image,
-            .bg_image = bg_image,
-        } };
+        const post_pipelines = initPostPipelines(alloc, device, post_shaders) catch |err| err: {
+            log.warn("error initializing custom shaders err={}", .{err});
+            break :err &.{};
+        };
+
+        return .{
+            .pipelines = .{
+                .bg_color = bg_color,
+                .cell_bg = cell_bg,
+                .cell_text = cell_text,
+                .image = image,
+                .bg_image = bg_image,
+            },
+            .post_pipelines = post_pipelines,
+        };
     }
 
     pub fn deinit(self: *Shaders, alloc: Allocator) void {
-        _ = alloc;
         if (self.defunct) return;
         self.defunct = true;
         inline for (@typeInfo(PipelineCollection).@"struct".field_names) |name| {
             @field(self.pipelines, name).deinit();
         }
+        for (self.post_pipelines) |p| p.deinit();
+        if (self.post_pipelines.len > 0) alloc.free(self.post_pipelines);
     }
 };
+
+/// Custom shaders: HLSL from SPIRV-Cross (see shadertoy.zig), shader
+/// model 5.0, so they need a Direct3D 11-class device.
+fn initPostPipelines(
+    alloc: Allocator,
+    device: *com.ID3D11Device,
+    sources: []const [:0]const u8,
+) ![]const Pipeline {
+    if (sources.len == 0) return &.{};
+    if (device.getFeatureLevel() < com.FEATURE_LEVEL_11_0) {
+        log.warn("custom shaders need a Direct3D 11 GPU (feature level 11.0); ignoring them", .{});
+        return &.{};
+    }
+
+    var pipelines: std.ArrayList(Pipeline) = .empty;
+    errdefer {
+        for (pipelines.items) |p| p.deinit();
+        pipelines.deinit(alloc);
+    }
+    for (sources) |hlsl| {
+        const code = try compile(alloc, hlsl, "custom-shader", "main", "ps_5_0");
+        defer alloc.free(code);
+        try pipelines.append(alloc, try .init(null, .{
+            .device = device,
+            .vertex_fn = try bytecode(.full_screen_vs),
+            .fragment_fn = code,
+            .blending_enabled = false,
+        }));
+    }
+    return try pipelines.toOwnedSlice(alloc);
+}
 
 fn pipeline(
     device: *com.ID3D11Device,

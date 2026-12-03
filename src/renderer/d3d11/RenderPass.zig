@@ -1,7 +1,7 @@
 //! A render pass: a series of draw steps into one render target.
 //!
 //! Each step binds (matching shaders.hlsl):
-//!   b0           the uniforms, for both shader stages
+//!   b0, b1       the uniforms, for both shader stages
 //!   t0..         textures[0..]
 //!   t(1+i)       buffers[i] for i >= 1 (read as Buffer<uint>)
 //!   vertex slot  buffers[0]
@@ -96,7 +96,10 @@ pub fn step(self: *Self, s: Step) void {
     });
     ctx.omSetBlendState(s.pipeline.blend);
 
-    const cbs: [1]?*com.ID3D11Buffer = .{if (s.uniforms) |u| u.buffer else null};
+    // The uniforms at b0 (our shaders) and b1 (custom shaders, whose
+    // GLSL declares them at binding 1).
+    const ubo: ?*com.ID3D11Buffer = if (s.uniforms) |u| u.buffer else null;
+    const cbs: [2]?*com.ID3D11Buffer = .{ ubo, ubo };
     ctx.vsSetConstantBuffers(0, &cbs);
     ctx.psSetConstantBuffers(0, &cbs);
 
