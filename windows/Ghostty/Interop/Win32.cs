@@ -147,13 +147,35 @@ internal static unsafe class Win32
         try
         {
             nint h = GetClipboardData(CF_UNICODETEXT);
-            if (h == 0) return null;
+            if (h == 0) return FilesOnClipboard();
             char* p = (char*)GlobalLock(h);
             if (p == null) return null;
             try { return new string(p); }
             finally { GlobalUnlock(h); }
         }
         finally { CloseClipboard(); }
+    }
+
+    private const uint CF_HDROP = 15;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint DragQueryFileW(nint drop, uint index, char* file, uint size);
+
+    /// <summary>Files copied in Explorer, as quoted paths (with the clipboard open).</summary>
+    private static string? FilesOnClipboard()
+    {
+        nint drop = GetClipboardData(CF_HDROP);
+        if (drop == 0) return null;
+        uint count = DragQueryFileW(drop, uint.MaxValue, null, 0);
+        var paths = new List<string>();
+        for (uint i = 0; i < count; i++)
+        {
+            uint len = DragQueryFileW(drop, i, null, 0);
+            var buf = new char[len + 1];
+            fixed (char* b = buf) DragQueryFileW(drop, i, b, len + 1);
+            paths.Add(new string(buf, 0, (int)len));
+        }
+        return paths.Count == 0 ? null : ShellPaths.Join(paths);
     }
 
     public static bool SetClipboardText(nint owner, string text)

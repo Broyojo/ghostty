@@ -189,6 +189,10 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         PreviewKeyUp += (_, e) => OnKey(e, down: false);
         CharacterReceived += OnCharacterReceived;
 
+        AllowDrop = true;
+        DragOver += OnDragOver;
+        Drop += OnDrop;
+
         PointerMoved += OnPointerMoved;
         PointerPressed += OnPointerButton;
         PointerReleased += OnPointerButton;
@@ -583,6 +587,14 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
 
         SendText(s);
         e.Handled = true;
+    }
+
+    /// <summary>Paste text as if from the clipboard, with paste protection.</summary>
+    internal void PasteText(string text)
+    {
+        if (Surface == 0 || text.Length == 0) return;
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text + "\0");
+        fixed (byte* p = utf8) Native.ghostty_surface_paste_text(Surface, p, (nuint)(utf8.Length - 1));
     }
 
     // -----------------------------------------------------------------------
