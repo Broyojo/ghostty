@@ -356,6 +356,11 @@ internal sealed unsafe partial class TerminalView : UserControl
         return m;
     }
 
+    private static bool IsModifier(int vk) => vk is
+        Win32.VK_SHIFT or Win32.VK_CONTROL or Win32.VK_MENU or Win32.VK_LWIN or Win32.VK_RWIN or
+        Win32.VK_LSHIFT or Win32.VK_RSHIFT or Win32.VK_LCONTROL or Win32.VK_RCONTROL or
+        Win32.VK_LMENU or Win32.VK_RMENU or Win32.VK_CAPITAL or Win32.VK_NUMLOCK;
+
     /// <summary>
     /// True for input aimed at the terminal itself, not at an overlay inside
     /// it (the search bar). Preview events tunnel through us on their way
@@ -426,8 +431,20 @@ internal sealed unsafe partial class TerminalView : UserControl
                 return;
             }
 
-            // Anything else ends a dead-key composition.
-            if (_composing) EndComposing();
+            if (_composing && !IsModifier(vk))
+            {
+                // Another key after a dead key. As in other Windows apps,
+                // Enter and Tab type the accent and then themselves,
+                // Backspace takes the accent back, and anything else (an
+                // arrow, a shortcut) just ends the composition.
+                EndComposing();
+                if (vk == (int)VirtualKey.Back)
+                {
+                    e.Handled = true;
+                    return;
+                }
+                if (vk is (int)VirtualKey.Enter or (int)VirtualKey.Tab) SendText(_pendingAccent);
+            }
 
             if (printable)
             {
