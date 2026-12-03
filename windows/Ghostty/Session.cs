@@ -90,8 +90,10 @@ internal static unsafe class Session
 
         if (mode != "never") RegisterRestart();
 
-        bool restartedBySystem = args.Contains(RestoreArgument);
-        bool wanted = mode == "always" || (mode == "default" && restartedBySystem);
+        // Windows (after a reboot or update) and our own updater restart us
+        // with RestoreArgument.
+        bool restarted = args.Contains(RestoreArgument);
+        bool wanted = mode == "always" || (mode == "default" && restarted);
         if (!wanted || !first) return false;
 
         SessionFile? file = Load();
@@ -197,6 +199,14 @@ internal static unsafe class Session
     {
         if (_savedForSessionEnd) return;
         if (Mode == "always") Save(windows);
+    }
+
+    /// <summary>Ghostty is restarting itself (to update): save so it comes back as it was.</summary>
+    public static void SaveForRestart(IEnumerable<MainWindow> windows)
+    {
+        if (Mode == "never") return;
+        Save(windows);
+        _savedForSessionEnd = true;
     }
 
     private static void Save(IEnumerable<MainWindow> windows)

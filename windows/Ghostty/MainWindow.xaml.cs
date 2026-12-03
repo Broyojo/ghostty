@@ -479,6 +479,44 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private InfoBar? _banner;
+
+    /// <summary>Show a message bar at the top of the terminals (updates).</summary>
+    internal void ShowBanner(UpdateBanner banner)
+    {
+        if (_banner == null)
+        {
+            _banner = new InfoBar
+            {
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(8),
+                IsClosable = true,
+            };
+            Grid.SetRow(_banner, 1);
+            Root.Children.Add(_banner);
+            _banner.Closed += (_, _) => FocusCurrentTerminal();
+        }
+        _banner.Title = banner.Title;
+        _banner.Message = banner.Message;
+        _banner.Severity = InfoBarSeverity.Informational;
+        if (banner.Action is { } action)
+        {
+            var button = new Button { Content = action.Label };
+            button.Click += async (_, _) =>
+            {
+                button.IsEnabled = false;
+                try { await action.Run(); }
+                catch (Exception e) { _banner.Message = e.Message; button.IsEnabled = true; }
+            };
+            _banner.ActionButton = button;
+        }
+        else
+        {
+            _banner.ActionButton = null;
+        }
+        _banner.IsOpen = true;
+    }
+
     /// <summary>Ask before quitting with processes running (the quit action).</summary>
     internal Task<bool> ConfirmQuitAsync() => ConfirmAsync(
         "Quit Ghostty?",

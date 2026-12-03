@@ -19,5 +19,6 @@ public partial class App : Application
         GhosttyRuntime.Initialize(DispatcherQueue.GetForCurrentThread());
         if (!Session.RestoreAtStartup(Environment.GetCommandLineArgs()))
             GhosttyRuntime.NewWindow();
+        Updater.CheckAtStartup();
     }
 }

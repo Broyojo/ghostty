@@ -395,6 +395,10 @@ internal static unsafe partial class GhosttyRuntime
                 // Leave the surface open so the "process exited" message shows.
                 return false;
 
+            case ActionTag.CheckForUpdates:
+                _ = Updater.CheckAsync(manual: true);
+                return true;
+
             case ActionTag.Pwd:
                 if (view != null) view.Pwd = Native.Utf8(action.Ptr0);
                 return view != null;

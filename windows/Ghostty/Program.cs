@@ -16,6 +16,12 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        // First: when the installer or an update runs the app with its own
+        // arguments, Velopack handles them here and exits.
+        Velopack.VelopackApp.Build()
+            .SetAppUserModelId(Notifications.AppUserModelId)
+            .Run();
+
         Log.Startup("main");
         // One identity for taskbar grouping, jump lists and notifications.
         SetCurrentProcessExplicitAppUserModelID(Notifications.AppUserModelId);

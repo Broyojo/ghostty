@@ -21,7 +21,6 @@ internal sealed partial class CommandPalette : Grid
         "toggle_window_decorations",
         "prompt_window_title",
         "show_gtk_inspector",
-        "check_for_updates",
     ];
 
     private const int MaxShown = 200;

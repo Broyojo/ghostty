@@ -64,6 +64,8 @@
          ships: much faster than the one in Windows, and with its fixes.
          libghostty uses it when it's next to the exe. -->
     <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
+    <!-- Installer and updates (from GitHub Releases); see Updater.cs. -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
   <ItemGroup>
