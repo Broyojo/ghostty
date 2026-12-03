@@ -68,48 +68,123 @@ samplers: [2]*com.ID3D11SamplerState,
 /// The surface size in pixels (setViewport).
 size: [2]u32 = .{ 0, 0 },
 
+/// For testing recovery: GHOSTTY_D3D11_TEST_DEVICE_LOSS=<n> pretends the
+/// device is lost once, after n frames. (Losing a real device, e.g. by
+/// restarting the GPU, can take the whole desktop with it.)
+test_loss_after: ?u32 = null,
+frames: u32 = 0,
+
 pub fn init(
     alloc: Allocator,
     app_device: *const Device,
     opts: rendererpkg.Options,
 ) !Direct3D11 {
-    _ = alloc;
     _ = app_device;
-
-    var device: ?*com.ID3D11Device = null;
-    var context: ?*com.ID3D11DeviceContext = null;
-    createDevice(&device, &context) catch |err| {
-        log.err("couldn't create a Direct3D 11 device err={}", .{err});
-        return err;
+    const objects = try Objects.create();
+    const test_loss_after: ?u32 = test_loss: {
+        const value = @import("../global.zig").environ().getAlloc(alloc, "GHOSTTY_D3D11_TEST_DEVICE_LOSS") catch break :test_loss null;
+        defer alloc.free(value);
+        break :test_loss std.fmt.parseInt(u32, value, 10) catch null;
     };
-    errdefer com.IUnknown.release(context.?);
-    errdefer com.IUnknown.release(device.?);
-
-    const swap_chain = try createSwapChain(device.?);
-    errdefer com.IUnknown.release(swap_chain);
-
-    var swap_chain2: ?*anyopaque = null;
-    if (com.IUnknown.queryInterface(swap_chain, &com.IID_IDXGISwapChain2, &swap_chain2) < 0) swap_chain2 = null;
-    errdefer com.release(@as(?*com.IDXGISwapChain2, @ptrCast(swap_chain2)));
-
-    var rasterizer: ?*com.ID3D11RasterizerState = null;
-    try com.check(device.?.createRasterizerState(&.{}, &rasterizer), "CreateRasterizerState");
-    errdefer com.IUnknown.release(rasterizer.?);
-
-    const clamp: Sampler = try .init(.{ .device = device.? });
-    errdefer clamp.deinit();
-    const border: Sampler = try .init(.{ .device = device.?, .address = com.TEXTURE_ADDRESS_BORDER });
-
     return .{
+        .test_loss_after = test_loss_after,
         .blending = opts.config.blending,
-        .device = device.?,
-        .context = context.?,
-        .swap_chain = swap_chain,
-        .swap_chain2 = @ptrCast(swap_chain2),
+        .device = objects.device,
+        .context = objects.context,
+        .swap_chain = objects.swap_chain,
+        .swap_chain2 = objects.swap_chain2,
         .rt_surface = opts.rt_surface,
-        .rasterizer = rasterizer.?,
-        .samplers = .{ clamp.sampler, border.sampler },
+        .rasterizer = objects.rasterizer,
+        .samplers = objects.samplers,
     };
+}
+
+/// Everything tied to the device, created together (at init, and again
+/// when the device is lost).
+const Objects = struct {
+    device: *com.ID3D11Device,
+    context: *com.ID3D11DeviceContext,
+    swap_chain: *com.IDXGISwapChain1,
+    swap_chain2: ?*com.IDXGISwapChain2,
+    rasterizer: *com.ID3D11RasterizerState,
+    samplers: [2]*com.ID3D11SamplerState,
+
+    fn create() !Objects {
+        var device: ?*com.ID3D11Device = null;
+        var context: ?*com.ID3D11DeviceContext = null;
+        createDevice(&device, &context) catch |err| {
+            log.err("couldn't create a Direct3D 11 device err={}", .{err});
+            return err;
+        };
+        errdefer com.IUnknown.release(context.?);
+        errdefer com.IUnknown.release(device.?);
+
+        const swap_chain = try createSwapChain(device.?);
+        errdefer com.IUnknown.release(swap_chain);
+
+        var swap_chain2: ?*anyopaque = null;
+        if (com.IUnknown.queryInterface(swap_chain, &com.IID_IDXGISwapChain2, &swap_chain2) < 0) swap_chain2 = null;
+        errdefer com.release(@as(?*com.IDXGISwapChain2, @ptrCast(swap_chain2)));
+
+        var rasterizer: ?*com.ID3D11RasterizerState = null;
+        try com.check(device.?.createRasterizerState(&.{}, &rasterizer), "CreateRasterizerState");
+        errdefer com.IUnknown.release(rasterizer.?);
+
+        const clamp: Sampler = try .init(.{ .device = device.? });
+        errdefer clamp.deinit();
+        const border: Sampler = try .init(.{ .device = device.?, .address = com.TEXTURE_ADDRESS_BORDER });
+
+        return .{
+            .device = device.?,
+            .context = context.?,
+            .swap_chain = swap_chain,
+            .swap_chain2 = @ptrCast(swap_chain2),
+            .rasterizer = rasterizer.?,
+            .samplers = .{ clamp.sampler, border.sampler },
+        };
+    }
+};
+
+/// Whether the device was lost: removed or reset by a driver update, a
+/// GPU reset (Windows restarts a hung GPU) or the GPU going away. Every
+/// object made with it is then dead.
+pub fn deviceLost(self: *Direct3D11) bool {
+    if (self.test_loss_after) |n| if (self.frames >= n) {
+        self.test_loss_after = null;
+        log.warn("pretending the device was lost (GHOSTTY_D3D11_TEST_DEVICE_LOSS)", .{});
+        return true;
+    };
+    return self.device.getDeviceRemovedReason() < 0;
+}
+
+/// Replace a lost device and everything made from it here. The generic
+/// renderer releases and rebuilds its own GPU resources around this, and
+/// the host shows the new swap chain (ghostty_surface_swap_chain) when it
+/// hears the renderer is healthy again.
+pub fn recoverDevice(self: *Direct3D11) !void {
+    const reason = self.device.getDeviceRemovedReason();
+    log.warn("Direct3D device lost reason=0x{x:0>8}, recreating it", .{@as(u32, @bitCast(reason))});
+    const objects = try Objects.create();
+    self.releaseObjects();
+    self.device = objects.device;
+    self.context = objects.context;
+    self.swap_chain = objects.swap_chain;
+    self.swap_chain2 = objects.swap_chain2;
+    self.rasterizer = objects.rasterizer;
+    self.samplers = objects.samplers;
+    self.swap_chain_size = .{ 1, 1 };
+    self.applied_scale = .{ 0, 0 };
+}
+
+fn releaseObjects(self: *Direct3D11) void {
+    for (self.samplers) |s| com.IUnknown.release(s);
+    com.IUnknown.release(self.rasterizer);
+    com.release(self.swap_chain2);
+    com.IUnknown.release(self.swap_chain);
+    self.context.clearState();
+    self.context.flush();
+    com.IUnknown.release(self.context);
+    com.IUnknown.release(self.device);
 }
 
 /// The GPU, or failing that WARP (Direct3D's software renderer), so that
@@ -173,14 +248,7 @@ fn createSwapChain(device: *com.ID3D11Device) !*com.IDXGISwapChain1 {
 }
 
 pub fn deinit(self: *Direct3D11) void {
-    for (self.samplers) |s| com.IUnknown.release(s);
-    com.IUnknown.release(self.rasterizer);
-    com.release(self.swap_chain2);
-    com.IUnknown.release(self.swap_chain);
-    self.context.clearState();
-    self.context.flush();
-    com.IUnknown.release(self.context);
-    com.IUnknown.release(self.device);
+    self.releaseObjects();
     self.* = undefined;
 }
 
@@ -257,6 +325,7 @@ pub fn present(self: *Direct3D11, target: Target) !void {
     self.context.copyResource(back.?, target.texture);
 
     try com.check(self.swap_chain.present(1, 0), "Present");
+    self.frames +|= 1;
 }
 
 // -----------------------------------------------------------------------

@@ -1773,6 +1773,30 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // thread exits; displayRealized rebuilds the swap chain.
             if (!self.display_realized) return false;
 
+            // A graphics API whose device can be lost (Direct3D, after a
+            // driver update or GPU reset) recreates it here. Everything
+            // made from the old device goes first; the swap chain, shaders
+            // and images are then rebuilt below as after an unrealize.
+            if (@hasDecl(GraphicsAPI, "recoverDevice") and self.api.deviceLost()) {
+                self.releaseGpuResources();
+                self.shaders.deinit(self.alloc);
+                self.images.deinit(self.alloc);
+                self.images = .empty;
+                if (self.bg_image) |img| {
+                    img.deinit(self.alloc);
+                    self.bg_image = null;
+                }
+                try self.api.recoverDevice();
+                self.reinitialize_shaders = true;
+
+                // Tell the host there's something new to show: for
+                // Direct3D, a new swap chain.
+                _ = self.surface_mailbox.push(.redraw, .{ .forever = {} });
+                self.prepBackgroundImage() catch |err| {
+                    log.warn("error reloading the background image err={}", .{err});
+                };
+            }
+
             // Get our swap chain, rebuilding it if it was released
             // while we were hidden. Rebuilding is deferred to draw
             // time because resource creation must happen somewhere
