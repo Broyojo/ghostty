@@ -309,6 +309,22 @@ internal static unsafe class GhosttyRuntime
                 OpenConfig();
                 return true;
 
+            case ActionTag.StartSearch:
+                view?.StartSearch(Native.Utf8(action.Ptr0) ?? "");
+                return view != null;
+
+            case ActionTag.EndSearch:
+                view?.EndSearch();
+                return view != null;
+
+            case ActionTag.SearchTotal:
+                view?.SetSearchTotal(action.Nint8);
+                return view != null;
+
+            case ActionTag.SearchSelected:
+                view?.SetSearchSelected(action.Nint8);
+                return view != null;
+
             case ActionTag.ToggleCommandPalette:
                 if (view?.Window == null) return false;
                 view.Window.ToggleCommandPalette(view);

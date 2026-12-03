@@ -38,6 +38,7 @@ internal sealed unsafe partial class TerminalView : UserControl
         MaxLines = 1,
     };
     private readonly Border _link;
+    private readonly SearchBar _search;
 
     private readonly Image _image = new()
     {
@@ -79,6 +80,8 @@ internal sealed unsafe partial class TerminalView : UserControl
             Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumBrush"],
         };
         root.Children.Add(_link);
+        _search = new SearchBar(this);
+        root.Children.Add(_search);
         Content = root;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
@@ -249,6 +252,14 @@ internal sealed unsafe partial class TerminalView : UserControl
         TitleChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // -----------------------------------------------------------------------
+    // Search
+
+    public void StartSearch(string needle) => _search.Open(needle);
+    public void EndSearch() => _search.Close(endSearch: false);
+    public void SetSearchTotal(long total) => _search.SetTotal(total);
+    public void SetSearchSelected(long selected) => _search.SetSelected(selected);
+
     /// <summary>Show the link under the mouse, or hide it with null.</summary>
     public void SetHoveredLink(string? url)
     {
@@ -302,9 +313,17 @@ internal sealed unsafe partial class TerminalView : UserControl
         return m;
     }
 
+    /// <summary>
+    /// True for input aimed at the terminal itself, not at an overlay inside
+    /// it (the search bar). Preview events tunnel through us on their way
+    /// to the overlay's controls.
+    /// </summary>
+    private bool ForTerminal(RoutedEventArgs e) =>
+        ReferenceEquals(e.OriginalSource, this) || ReferenceEquals(e.OriginalSource, _image);
+
     private void OnKey(KeyRoutedEventArgs e, bool down)
     {
-        if (Surface == 0) return;
+        if (Surface == 0 || !ForTerminal(e)) return;
         if (down) SetBell(false);
         int vk = (int)e.Key;
 
@@ -363,6 +382,7 @@ internal sealed unsafe partial class TerminalView : UserControl
 
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
+        if (!ForTerminal(e)) return;
         // Regular keys produce their text in OnKey. Only text with no key
         // press behind it (IME commits, VK_PACKET input) is sent here, and
         // such input never has a WM_KEYDOWN with a real key code.
@@ -392,7 +412,7 @@ internal sealed unsafe partial class TerminalView : UserControl
 
     private void OnPointerButton(object sender, PointerRoutedEventArgs e)
     {
-        if (Surface == 0) return;
+        if (Surface == 0 || !ForTerminal(e)) return;
         var point = e.GetCurrentPoint(this);
         var (button, state) = point.Properties.PointerUpdateKind switch
         {
