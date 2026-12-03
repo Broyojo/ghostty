@@ -43,7 +43,8 @@ Working:
 Not yet:
 
 - Zero-copy GPU presentation: frames are copied from the GPU to the screen
-  through the CPU, which costs throughput on big outputs
+  through the CPU (about 10% of throughput on big outputs, at most one
+  frame per display refresh)
 
 ## Installing
 
