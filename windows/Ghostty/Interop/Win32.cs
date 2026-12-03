@@ -9,6 +9,46 @@ internal static unsafe class Win32
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(nint hwnd);
 
+    [DllImport("user32.dll")]
+    public static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern int MessageBeep(uint type);
+    public const uint MB_OK = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FLASHWINFO
+    {
+        public uint cbSize;
+        public nint hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int FlashWindowEx(ref FLASHWINFO info);
+
+    /// <summary>Flash the taskbar button until the window comes to the foreground.</summary>
+    public static void FlashUntilForeground(nint hwnd)
+    {
+        const uint FLASHW_TRAY = 2, FLASHW_TIMERNOFG = 12;
+        var info = new FLASHWINFO
+        {
+            cbSize = (uint)sizeof(FLASHWINFO),
+            hwnd = hwnd,
+            dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG,
+        };
+        FlashWindowEx(ref info);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint ShellExecuteW(nint hwnd, string? verb, string file, string? args, string? dir, int show);
+
+    /// <summary>Open a file with its associated app; false if there is none.</summary>
+    public static bool ShellOpen(string path, string? args = null) =>
+        ShellExecuteW(0, args == null ? "open" : null, path, args, null, 1) > 32;
+
     [DllImport("user32.dll")] public static extern int GetKeyboardState(byte* state);
     [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
     [DllImport("user32.dll")] public static extern nint GetKeyboardLayout(uint threadId);

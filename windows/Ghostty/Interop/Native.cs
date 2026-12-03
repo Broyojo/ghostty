@@ -91,6 +91,13 @@ internal enum CloseTabMode : int { This = 0, Other = 1, Right = 2 }
 
 internal enum GotoTab : int { Previous = -1, Next = -2, Last = -3 }
 
+internal enum PromptTitle : int { Surface = 0, Tab = 1, Window = 2 }
+
+internal enum ProgressState : int { Remove = 0, Set = 1, Error = 2, Indeterminate = 3, Pause = 4 }
+
+[Flags]
+internal enum BellFeatures : uint { System = 1, Audio = 2, Attention = 4, Title = 8, Border = 16 }
+
 internal enum SplitDirection : int { Right = 0, Down = 1, Left = 2, Up = 3 }
 
 internal enum GotoSplit : int { Previous = 0, Next = 1, Up = 2, Left = 3, Down = 4, Right = 5 }
@@ -153,10 +160,24 @@ internal unsafe struct GhosttyAction
     [FieldOffset(0)] public ActionTag Tag;
     [FieldOffset(8)] public int Int0;
     [FieldOffset(8)] public ushort U16At8;  // resize_split.amount
+    [FieldOffset(8)] public nint Nint8;     // move_tab.amount, config_change.config
+    [FieldOffset(8)] public byte Byte8;     // reload_config.soft
     [FieldOffset(12)] public int Int12;     // resize_split.direction
+    [FieldOffset(12)] public sbyte SByte12; // progress_report.progress
+    [FieldOffset(16)] public nuint Size16;  // mouse_over_link.len
     [FieldOffset(8)] public byte* Ptr0;
     [FieldOffset(16)] public byte* Ptr1;
     [FieldOffset(24)] public nuint Size2;
+}
+
+// ghostty_string_s
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GhosttyString
+{
+    public byte* Ptr;
+    public nuint Len;
+    public byte Sentinel;
+    public override string ToString() => Ptr == null ? "" : System.Text.Encoding.UTF8.GetString(Ptr, (int)Len);
 }
 
 // ghostty_config_color_s
@@ -299,6 +320,7 @@ internal static unsafe class Native
         Check<SurfaceFrame>(24);
         Check<SurfaceSize>(20);
         Check<EnvVar>(16);
+        Check<GhosttyString>(24);
 
         static void Check<T>(int size) where T : unmanaged
         {
@@ -318,6 +340,20 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern uint ghostty_config_diagnostics_count(nint config);
     [DllImport(Lib)] public static extern Diagnostic ghostty_config_get_diagnostic(nint config, uint index);
     [DllImport(Lib)] public static extern byte ghostty_config_get(nint config, void* result, byte* key, nuint keyLen);
+    [DllImport(Lib)] public static extern nint ghostty_config_clone(nint config);
+    [DllImport(Lib)] public static extern GhosttyString ghostty_config_open_path();
+    [DllImport(Lib)] public static extern void ghostty_string_free(GhosttyString s);
+    [DllImport(Lib)] public static extern void ghostty_app_update_config(nint app, nint config);
+    [DllImport(Lib)] public static extern void ghostty_surface_update_config(nint surface, nint config);
+    [DllImport(Lib)] public static extern byte ghostty_surface_binding_action(nint surface, byte* action, nuint len);
+
+    /// <summary>Run a keybinding action (e.g. "set_surface_title:foo") on a surface.</summary>
+    public static bool BindingAction(nint surface, string action)
+    {
+        if (surface == 0) return false;
+        var b = System.Text.Encoding.UTF8.GetBytes(action);
+        fixed (byte* p = b) return ghostty_surface_binding_action(surface, p, (nuint)b.Length) != 0;
+    }
 
     /// <summary>Read a config value of a blittable type; false if unset or unknown.</summary>
     public static bool ConfigGet<T>(nint config, string key, out T value) where T : unmanaged
@@ -334,7 +370,6 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void ghostty_app_free(nint app);
     [DllImport(Lib)] public static extern void ghostty_app_tick(nint app);
     [DllImport(Lib)] public static extern void ghostty_app_set_focus(nint app, byte focused);
-    [DllImport(Lib)] public static extern void ghostty_app_update_config(nint app, nint config);
     [DllImport(Lib)] public static extern byte ghostty_app_needs_confirm_quit(nint app);
 
     [DllImport(Lib)] public static extern SurfaceConfig ghostty_surface_config_new();

@@ -88,6 +88,78 @@ internal static unsafe class GhosttyRuntime
         return window;
     }
 
+    public static void Dispatch(Action action) => _dispatcher?.TryEnqueue(() => action());
+
+    /// <summary>Bring the most recently used window to the front.</summary>
+    public static void ActivateLastWindow()
+    {
+        var w = Windows.LastOrDefault();
+        w?.Activate();
+    }
+
+    /// <summary>Re-read the config files and apply them (reload_config).</summary>
+    private static void ReloadConfig(TerminalView? view, bool soft)
+    {
+        if (App == 0) return;
+        if (soft)
+        {
+            if (view != null) Native.ghostty_surface_update_config(view.Surface, Config);
+            else Native.ghostty_app_update_config(App, Config);
+            return;
+        }
+
+        // The applied config comes back through config_change; we don't own
+        // this one past the call.
+        nint fresh = LoadConfig();
+        if (view != null) Native.ghostty_surface_update_config(view.Surface, fresh);
+        else Native.ghostty_app_update_config(App, fresh);
+        Native.ghostty_config_free(fresh);
+    }
+
+    /// <summary>The app's config changed (a reload, or a theme switch): adopt it.</summary>
+    private static void ConfigChanged(nint config)
+    {
+        nint clone = Native.ghostty_config_clone(config);
+        if (clone == 0) return;
+        nint old = Config;
+        Config = clone;
+        Style = AppStyle.FromConfig(Config);
+        foreach (var w in Windows) w.ApplyStyle();
+        if (old != 0) Native.ghostty_config_free(old);
+    }
+
+    private static void OpenConfig()
+    {
+        var str = Native.ghostty_config_open_path();
+        string path = str.ToString();
+        Native.ghostty_string_free(str);
+        if (path.Length == 0) return;
+        // config.ghostty usually has no associated app; fall back to Notepad.
+        if (!Win32.ShellOpen(path)) Win32.ShellOpen("notepad.exe", $"\"{path}\"");
+    }
+
+    private static bool GotoWindow(MainWindow? from, int delta)
+    {
+        if (Windows.Count < 2 || from == null) return false;
+        int i = Windows.IndexOf(from);
+        Windows[(i + delta + Windows.Count) % Windows.Count].Activate();
+        return true;
+    }
+
+    private static bool _hidden;
+
+    /// <summary>toggle_visibility: hide all windows, or bring them back.</summary>
+    private static void ToggleVisibility()
+    {
+        _hidden = !_hidden;
+        foreach (var w in Windows)
+        {
+            if (_hidden) w.AppWindow.Hide();
+            else w.AppWindow.Show();
+        }
+        if (!_hidden) ActivateLastWindow();
+    }
+
     public static void Quit()
     {
         foreach (var w in Windows.ToArray()) w.CloseAllTabs();
@@ -223,8 +295,57 @@ internal static unsafe class GhosttyRuntime
                 return true;
             }
 
+            case ActionTag.ReloadConfig:
+                ReloadConfig(view, action.Byte8 != 0);
+                return true;
+
+            case ActionTag.ConfigChange:
+                // Surface-level changes are conditional config; the app-level
+                // one is what we draw with.
+                if (view == null) ConfigChanged(action.Nint8);
+                return true;
+
+            case ActionTag.OpenConfig:
+                OpenConfig();
+                return true;
+
+            case ActionTag.MoveTab:
+                if (view == null || window == null) return false;
+                window.MoveTab(view, (int)action.Nint8);
+                return true;
+
+            case ActionTag.GotoWindow:
+                return GotoWindow(window, action.Int0 == 0 ? -1 : 1);
+
+            case ActionTag.ToggleVisibility:
+                ToggleVisibility();
+                return true;
+
+            case ActionTag.PromptTitle:
+                if (view?.Window == null) return false;
+                _ = view.Window.PromptTitleAsync(view, (PromptTitle)action.Int0);
+                return true;
+
+            case ActionTag.CopyTitleToClipboard:
+                if (view?.Window == null) return false;
+                return Win32.SetClipboardText(view.Window.Hwnd, view.Title);
+
+            case ActionTag.MouseOverLink:
+                view?.SetHoveredLink(action.Size16 == 0 ? null
+                    : Encoding.UTF8.GetString(action.Ptr0, (int)action.Size16));
+                return view != null;
+
+            case ActionTag.ProgressReport:
+                if (view?.Window == null) return false;
+                view.Window.SetProgress(view, (ProgressState)action.Int0, action.SByte12);
+                return true;
+
+            case ActionTag.DesktopNotification:
+                Notifications.Show(Native.Utf8(action.Ptr0) ?? "", Native.Utf8(action.Ptr1) ?? "");
+                return true;
+
             case ActionTag.RingBell:
-                // A real bell (sound/flash) is a later addition.
+                view?.Window?.RingBell(view);
                 return true;
 
             case ActionTag.ShowChildExited:
@@ -235,9 +356,7 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.CellSize:
             case ActionTag.RendererHealth:
             case ActionTag.ColorChange:
-            case ActionTag.ConfigChange:
             case ActionTag.Pwd:
-            case ActionTag.MouseOverLink:
             case ActionTag.SizeLimit:
             case ActionTag.InitialSize:
             case ActionTag.KeySequence:
@@ -245,7 +364,6 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.SelectionChanged:
             case ActionTag.Scrollbar:
             case ActionTag.CommandFinished:
-            case ActionTag.ProgressReport:
                 // Informational; nothing to do yet.
                 return false;
 

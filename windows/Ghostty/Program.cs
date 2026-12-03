@@ -11,8 +11,15 @@ public static class Program
 {
     private const int UiThreadStackSize = 16 * 1024 * 1024;
 
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     public static int Main(string[] args)
     {
+        // One identity for taskbar grouping, jump lists and notifications.
+        SetCurrentProcessExplicitAppUserModelID(Notifications.AppUserModelId);
+        Notifications.RegisterAppId();
+
         WinRT.ComWrappersSupport.InitializeComWrappers();
         var ui = new Thread(() =>
         {

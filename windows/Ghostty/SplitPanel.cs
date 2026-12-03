@@ -71,7 +71,7 @@ internal sealed class SplitPanel : Panel
     /// <summary>The terminal that last had focus in this tab.</summary>
     public TerminalView? Focused { get; private set; }
 
-    public string Title => Focused?.Title ?? "Ghostty";
+    public string Title => Focused?.DisplayTitle ?? "Ghostty";
 
     /// <summary>Raised when the focused terminal or its title changes.</summary>
     public event EventHandler? TitleChanged;
@@ -230,6 +230,14 @@ internal sealed class SplitPanel : Panel
         }
         foreach (var v in Views)
             v.SetVisible(_active && (_zoomed == null || ReferenceEquals(_zoomed.View, v)));
+        UpdateDimming();
+    }
+
+    /// <summary>Re-read colors from the app style (after a config change).</summary>
+    public void ApplyStyle()
+    {
+        foreach (var child in Children)
+            if (child is SplitDivider d) d.ApplyStyle();
         UpdateDimming();
     }
 
@@ -424,6 +432,9 @@ internal sealed partial class SplitDivider : Grid
     private readonly SplitPanel _panel;
     private readonly SplitBranch _branch;
     private bool _dragging;
+    private readonly Rectangle _line;
+
+    public void ApplyStyle() => _line.Fill = new SolidColorBrush(GhosttyRuntime.Style.DividerColor);
 
     public SplitDivider(SplitPanel panel, SplitBranch branch)
     {
@@ -431,7 +442,7 @@ internal sealed partial class SplitDivider : Grid
         _branch = branch;
         // Transparent, not null: the whole hit area takes pointer input.
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        Children.Add(new Rectangle
+        Children.Add(_line = new Rectangle
         {
             Fill = new SolidColorBrush(GhosttyRuntime.Style.DividerColor),
             Width = branch.Horizontal ? 1 : double.NaN,

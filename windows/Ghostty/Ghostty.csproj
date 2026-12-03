@@ -15,6 +15,7 @@
     <!-- Not "ghostty": the managed ghostty.dll would collide with libghostty's. -->
     <AssemblyName>GhosttyWindows</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\dist\windows\ghostty.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -39,6 +40,8 @@
 
   <ItemGroup>
     <None Include="$(GhosttyLibDir)\ghostty.dll" Link="ghostty.dll" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Window and notification icon. -->
+    <None Include="..\..\dist\windows\ghostty.ico" Link="Ghostty.ico" CopyToOutputDirectory="PreserveNewest" />
     <!--
       Resources (themes, shell integration). libghostty finds them by
       walking up from the exe to share\terminfo\ghostty.terminfo, then uses

@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragRegion);
         StyleCaptionButtons();
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
         PlaceInitially();
         AppWindow.Closing += OnClosing;
         Closed += (_, _) => CloseAllTabs();
@@ -142,6 +143,84 @@ public sealed partial class MainWindow : Window
         Title = selected.Title;
         // Focus once the terminal is visible and laid out.
         DispatcherQueue.TryEnqueue(selected.FocusTerminal);
+    }
+
+    /// <summary>move_tab: move this terminal's tab by some positions, wrapping around.</summary>
+    internal void MoveTab(TerminalView view, int amount)
+    {
+        if (view.Panel == null || ItemFor(view.Panel) is not { } item) return;
+        int count = Tabs.TabItems.Count;
+        int from = Tabs.TabItems.IndexOf(item);
+        int to = ((from + amount) % count + count) % count;
+        if (to == from) return;
+        Tabs.TabItems.RemoveAt(from);
+        Tabs.TabItems.Insert(to, item);
+        Tabs.SelectedItem = item;
+    }
+
+    /// <summary>prompt_surface_title / prompt_tab_title: ask for a new title.</summary>
+    internal async Task PromptTitleAsync(TerminalView view, PromptTitle kind)
+    {
+        var box = new TextBox { Text = view.Title, AcceptsReturn = false };
+        box.SelectAll();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = kind == PromptTitle.Surface ? "Change Terminal Title" : "Change Tab Title",
+            Content = box,
+            PrimaryButtonText = "OK",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        bool applied = false;
+        // Enter in the box confirms.
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                dialog.Hide();
+                Apply();
+            }
+        };
+        void Apply()
+        {
+            if (applied) return;
+            applied = true;
+            // An empty title goes back to the one the program sets.
+            var action = kind == PromptTitle.Surface ? "set_surface_title" : "set_tab_title";
+            Native.BindingAction(view.Surface, $"{action}:{box.Text}");
+        }
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) Apply();
+        view.Focus(FocusState.Programmatic);
+    }
+
+    private TerminalView? _progressView;
+
+    /// <summary>Show a terminal's progress report (OSC 9;4) on the taskbar button.</summary>
+    internal void SetProgress(TerminalView view, ProgressState state, int percent)
+    {
+        // The latest report wins; only the terminal that set it can clear it.
+        if (state == ProgressState.Remove && !ReferenceEquals(_progressView, view)) return;
+        _progressView = state == ProgressState.Remove ? null : view;
+        Taskbar.SetProgress(Hwnd, state, percent);
+    }
+
+    /// <summary>ring_bell, per bell-features.</summary>
+    internal void RingBell(TerminalView view)
+    {
+        Native.ConfigGet(GhosttyRuntime.Config, "bell-features", out uint bits);
+        var features = (BellFeatures)bits;
+        bool foreground = Win32.GetForegroundWindow() == Hwnd;
+        if (features.HasFlag(BellFeatures.System)) Win32.MessageBeep(Win32.MB_OK);
+        if (features.HasFlag(BellFeatures.Attention) && !foreground) Win32.FlashUntilForeground(Hwnd);
+        if (features.HasFlag(BellFeatures.Title) && !(foreground && view.FocusState != FocusState.Unfocused))
+            view.SetBell(true);
+    }
+
+    /// <summary>Re-apply config-driven styling after a config change.</summary>
+    internal void ApplyStyle()
+    {
+        foreach (var p in Panels) p.ApplyStyle();
     }
 
     // -----------------------------------------------------------------------

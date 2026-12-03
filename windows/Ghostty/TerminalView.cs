@@ -23,7 +23,21 @@ internal sealed unsafe partial class TerminalView : UserControl
     public MainWindow? Window { get; set; }
     public SplitPanel? Panel { get; set; }
     public string Title { get; private set; } = "Ghostty";
+
+    /// <summary>The title to show: with a bell in front after an unseen bell (bell-features=title).</summary>
+    public string DisplayTitle => _bell ? "\U0001F514 " + Title : Title;
+
     public event EventHandler? TitleChanged;
+    private bool _bell;
+
+    // The URL under the mouse, shown in the bottom-left corner like a browser.
+    private readonly TextBlock _linkText = new()
+    {
+        FontSize = 12,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        MaxLines = 1,
+    };
+    private readonly Border _link;
 
     private readonly Image _image = new()
     {
@@ -52,6 +66,19 @@ internal sealed unsafe partial class TerminalView : UserControl
         var root = new Grid();
         root.Children.Add(_image);
         root.Children.Add(_dim);
+        _link = new Border
+        {
+            Child = _linkText,
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(0, 4, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            MaxWidth = 600,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumBrush"],
+        };
+        root.Children.Add(_link);
         Content = root;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
@@ -60,7 +87,11 @@ internal sealed unsafe partial class TerminalView : UserControl
 
         Loaded += OnLoaded;
         SizeChanged += (_, _) => UpdateSize();
-        GotFocus += (_, _) => { if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 1); };
+        GotFocus += (_, _) =>
+        {
+            SetBell(false);
+            if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 1);
+        };
         LostFocus += (_, _) => { if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0); };
 
         PreviewKeyDown += (_, e) => OnKey(e, down: true);
@@ -210,6 +241,21 @@ internal sealed unsafe partial class TerminalView : UserControl
         TitleChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Mark (or clear) an unseen bell, shown in the title.</summary>
+    public void SetBell(bool bell)
+    {
+        if (_bell == bell) return;
+        _bell = bell;
+        TitleChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Show the link under the mouse, or hide it with null.</summary>
+    public void SetHoveredLink(string? url)
+    {
+        _linkText.Text = url ?? "";
+        _link.Visibility = string.IsNullOrEmpty(url) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     public void SetMouseShape(MouseShape shape)
     {
         var s = shape switch
@@ -259,6 +305,7 @@ internal sealed unsafe partial class TerminalView : UserControl
     private void OnKey(KeyRoutedEventArgs e, bool down)
     {
         if (Surface == 0) return;
+        if (down) SetBell(false);
         int vk = (int)e.Key;
 
         // Text from IMEs and synthesized Unicode input arrives as
