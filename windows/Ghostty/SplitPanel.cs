@@ -86,6 +86,9 @@ internal sealed class SplitPanel : Panel
     }
 
     public bool IsEmpty => _root == null;
+
+    /// <summary>The split tree, for saving the session.</summary>
+    internal SplitNode? Root => _root;
     public bool IsZoomed => _zoomed != null;
     public IEnumerable<TerminalView> Views => _root?.Leaves() ?? [];
 
@@ -93,10 +96,10 @@ internal sealed class SplitPanel : Panel
     // Tree edits
 
     /// <summary>Split <paramref name="at"/>, putting <paramref name="view"/> on the given side.</summary>
-    public void Split(TerminalView at, TerminalView view, SplitDirection direction)
+    public SplitBranch? Split(TerminalView at, TerminalView view, SplitDirection direction)
     {
         var leaf = FindLeaf(at);
-        if (leaf == null) return;
+        if (leaf == null) return null;
 
         var newLeaf = new SplitLeaf(view);
         bool newFirst = direction is SplitDirection.Left or SplitDirection.Up;
@@ -115,6 +118,7 @@ internal sealed class SplitPanel : Panel
         Adopt(view);
         SetZoom(null);
         InvalidateArrange();
+        return branch;
     }
 
     /// <summary>Take a terminal out of the tree; its sibling takes its place.</summary>
@@ -183,6 +187,15 @@ internal sealed class SplitPanel : Panel
 
     // -----------------------------------------------------------------------
     // Focus, visibility, zoom
+
+    /// <summary>Make a terminal the one to focus when this tab is shown.</summary>
+    public void SetFocused(TerminalView view)
+    {
+        if (FindLeaf(view) == null || ReferenceEquals(Focused, view)) return;
+        Focused = view;
+        UpdateDimming();
+        TitleChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     private void OnViewGotFocus(object sender, RoutedEventArgs e)
     {

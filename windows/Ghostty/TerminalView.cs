@@ -24,6 +24,18 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     public SplitPanel? Panel { get; set; }
     public string Title { get; private set; } = "Ghostty";
 
+    /// <summary>The working directory the shell last reported (pwd action), if any.</summary>
+    public string? Pwd { get; set; }
+
+    /// <summary>Where to start the shell, for a restored terminal. Otherwise inherited or the default.</summary>
+    public string? WorkingDirectory { get; init; }
+
+    /// <summary>
+    /// Take focus once loaded (a new terminal). Restored terminals don't:
+    /// only the one that had focus in its tab takes it back.
+    /// </summary>
+    public bool FocusOnLoad { get; init; } = true;
+
     /// <summary>The title to show: with a bell in front after an unseen bell (bell-features=title).</summary>
     public string DisplayTitle => _bell ? "\U0001F514 " + Title : Title;
 
@@ -182,7 +194,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
             // with its own IME support.
             if (ForTerminal(e)) Tsf.Focus(this);
         };
-        LostFocus += (_, _) =>
+        LostFocus += (_, e) =>
         {
             Tsf.Unfocus(this);
             if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0);
@@ -232,7 +244,12 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         config.ScaleFactor = _scale;
         config.Context = _context;
 
-        Surface = Native.ghostty_surface_new(GhosttyRuntime.App, &config);
+        var cwd = WorkingDirectory != null ? System.Text.Encoding.UTF8.GetBytes(WorkingDirectory + "\0") : null;
+        fixed (byte* cwdPtr = cwd)
+        {
+            if (cwdPtr != null) config.WorkingDirectory = cwdPtr;
+            Surface = Native.ghostty_surface_new(GhosttyRuntime.App, &config);
+        }
         if (Surface == 0)
         {
             _self.Free();
@@ -241,7 +258,10 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         }
 
         UpdateSize();
-        Focus(FocusState.Programmatic);
+        if (FocusOnLoad || ReferenceEquals(Panel?.Focused, this)) Focus(FocusState.Programmatic);
+        // A surface starts out focused; tell it otherwise, or it draws a
+        // focused cursor until it has had focus and lost it.
+        else Native.ghostty_surface_set_focus(Surface, 0);
     }
 
     /// <summary>Free the surface. Safe to call more than once.</summary>

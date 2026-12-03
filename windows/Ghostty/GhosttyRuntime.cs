@@ -8,7 +8,7 @@ using Microsoft.UI.Dispatching;
 
 namespace Ghostty;
 
-internal static unsafe class GhosttyRuntime
+internal static unsafe partial class GhosttyRuntime
 {
     public static nint App { get; private set; }
     public static nint Config { get; private set; }
@@ -77,19 +77,32 @@ internal static unsafe class GhosttyRuntime
     // -----------------------------------------------------------------------
     // Windows
 
-    public static MainWindow NewWindow(nint inheritFrom = 0)
+    /// <param name="tabs">False for an empty window, for the caller to fill (restoring a session).</param>
+    public static MainWindow NewWindow(nint inheritFrom = 0, bool tabs = true)
     {
         var window = new MainWindow();
         Windows.Add(window);
+        Session.Attach(window);
         window.Closed += (_, _) =>
         {
             Windows.Remove(window);
             if (Windows.Count == 0) Quit();
         };
-        window.AddTab(inheritFrom);
+        if (tabs) window.AddTab(inheritFrom);
         window.Activate();
         return window;
     }
+
+    private static bool _quitting;
+
+    /// <summary>A window is closing for good. If it's the last, Ghostty is quitting: save the session.</summary>
+    public static void WindowClosing(MainWindow window)
+    {
+        if (_quitting || window.IsQuick) return;
+        if (Windows.Count == 1 && ReferenceEquals(Windows[0], window)) Session.SaveOnQuit(Windows);
+    }
+
+
 
     public static void Dispatch(Action action) => _dispatcher?.TryEnqueue(() => action());
 
@@ -166,6 +179,7 @@ internal static unsafe class GhosttyRuntime
 
     public static void Quit()
     {
+        _quitting = true;
         foreach (var w in Windows.ToArray()) w.CloseAllTabs();
         if (App != 0)
         {
@@ -238,7 +252,7 @@ internal static unsafe class GhosttyRuntime
 
             case ActionTag.CloseAllWindows:
             case ActionTag.Quit:
-                Quit();
+                RequestQuit(window);
                 return true;
 
             case ActionTag.NewSplit:
@@ -381,6 +395,10 @@ internal static unsafe class GhosttyRuntime
                 // Leave the surface open so the "process exited" message shows.
                 return false;
 
+            case ActionTag.Pwd:
+                if (view != null) view.Pwd = Native.Utf8(action.Ptr0);
+                return view != null;
+
             case ActionTag.Scrollbar:
                 // ghostty_action_scrollbar_s: total, offset, len (u64s).
                 view?.SetScrollbar((ulong)action.Nint8, (ulong)action.Size16, (ulong)action.Size2);
@@ -390,7 +408,6 @@ internal static unsafe class GhosttyRuntime
             case ActionTag.CellSize:
             case ActionTag.RendererHealth:
             case ActionTag.ColorChange:
-            case ActionTag.Pwd:
             case ActionTag.SizeLimit:
             case ActionTag.InitialSize:
             case ActionTag.KeySequence:

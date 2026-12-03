@@ -17,6 +17,7 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         GhosttyRuntime.Initialize(DispatcherQueue.GetForCurrentThread());
-        GhosttyRuntime.NewWindow();
+        if (!Session.RestoreAtStartup(Environment.GetCommandLineArgs()))
+            GhosttyRuntime.NewWindow();
     }
 }

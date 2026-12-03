@@ -56,7 +56,7 @@ public sealed partial class MainWindow : Window
         Activated += (_, _) => { if (!_shown) { _shown = true; Log.Startup("window shown"); } };
     }
 
-    private IEnumerable<SplitPanel> Panels =>
+    internal IEnumerable<SplitPanel> Panels =>
         Tabs.TabItems.OfType<TabViewItem>().Select(t => t.Tag).OfType<SplitPanel>();
 
     internal IEnumerable<TerminalView> Views => Panels.SelectMany(p => p.Views);
@@ -66,8 +66,20 @@ public sealed partial class MainWindow : Window
     private TabViewItem? ItemFor(SplitPanel panel) =>
         Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, panel));
 
-    private TerminalView NewView(nint inheritFrom, SurfaceContext context) =>
+    internal TerminalView NewView(nint inheritFrom, SurfaceContext context) =>
         new(inheritFrom, context) { Window = this };
+
+    /// <summary>A terminal for a restored session: in the given directory, not taking focus.</summary>
+    internal TerminalView RestoredView(SurfaceContext context, string? workingDirectory) =>
+        new(0, context) { Window = this, WorkingDirectory = workingDirectory, FocusOnLoad = false };
+
+    internal int SelectedTabIndex
+    {
+        get => Tabs.SelectedIndex;
+        // SelectedItem, not SelectedIndex: before the TabView has loaded, the
+        // item AddTab selected would win over an index.
+        set { if (value >= 0 && value < Tabs.TabItems.Count) Tabs.SelectedItem = Tabs.TabItems[value]; }
+    }
 
     // -----------------------------------------------------------------------
     // Tabs
@@ -75,7 +87,13 @@ public sealed partial class MainWindow : Window
     internal void AddTab(nint inheritFrom)
     {
         var context = inheritFrom != 0 ? SurfaceContext.Tab : SurfaceContext.Window;
-        var panel = new SplitPanel(this, NewView(inheritFrom, context)) { Visibility = Visibility.Collapsed };
+        AddTab(NewView(inheritFrom, context));
+    }
+
+    /// <summary>Add a tab with the given terminal; returns its split panel.</summary>
+    internal SplitPanel AddTab(TerminalView first)
+    {
+        var panel = new SplitPanel(this, first) { Visibility = Visibility.Collapsed };
         var item = new TabViewItem { Header = panel.Title, Tag = panel };
         // Clicking a tab focuses its header; hand focus back to the terminal.
         item.GotFocus += (_, _) =>
@@ -96,6 +114,7 @@ public sealed partial class MainWindow : Window
         // A TabView that has never been shown (the quick terminal's, while
         // it has one tab) doesn't raise SelectionChanged.
         ShowSelected();
+        return panel;
     }
 
     /// <summary>The quick terminal only shows its tab strip once there's more than one tab.</summary>
@@ -394,18 +413,22 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closeConfirmed) return;
-        if (!Views.Any(NeedsConfirm)) return;
-
-        args.Cancel = true;
-        if (await ConfirmAsync(
-                "Close Window?",
-                "All terminal sessions in this window will be terminated.",
-                "Close"))
+        if (!_closeConfirmed && Views.Any(NeedsConfirm))
         {
-            _closeConfirmed = true;
-            Close();
+            args.Cancel = true;
+            if (await ConfirmAsync(
+                    "Close Window?",
+                    "All terminal sessions in this window will be terminated.",
+                    "Close"))
+            {
+                _closeConfirmed = true;
+                Close();
+            }
+            return;
         }
+
+        // Closing for real. If it's the last window, the app quits with it.
+        GhosttyRuntime.WindowClosing(this);
     }
 
     /// <summary>
@@ -426,6 +449,12 @@ public sealed partial class MainWindow : Window
                 SelectedPanel?.FocusTerminal();
         });
     }
+
+    /// <summary>Ask before quitting with processes running (the quit action).</summary>
+    internal Task<bool> ConfirmQuitAsync() => ConfirmAsync(
+        "Quit Ghostty?",
+        "All terminal sessions will be terminated.",
+        "Quit");
 
     private bool _dialogOpen;
 

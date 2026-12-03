@@ -2278,7 +2278,10 @@ keybind: Keybinds = .{},
 ///
 ///   * `default` will use the default system behavior. On macOS, this
 ///     will only save state if the application is forcibly terminated
-///     or if it is configured systemwide via Settings.app.
+///     or if it is configured systemwide via Settings.app. On Windows,
+///     state is saved when Windows ends the session (a restart or an
+///     update) and restored when Windows starts Ghostty again afterwards,
+///     which it does if "Automatically save my restartable apps" is on.
 ///
 ///   * `never` will never save window state.
 ///
@@ -2298,7 +2301,8 @@ keybind: Keybinds = .{},
 ///
 /// The default value is `default`.
 ///
-/// This is currently only supported on macOS. This has no effect on Linux.
+/// This is currently only supported on macOS and Windows. This has no
+/// effect on Linux.
 @"window-save-state": WindowSaveState = .default,
 
 /// Resize the window in discrete increments of the focused surface's cell size.
