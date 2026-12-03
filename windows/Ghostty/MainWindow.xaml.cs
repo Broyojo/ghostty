@@ -480,22 +480,31 @@ public sealed partial class MainWindow : Window
     }
 
     private InfoBar? _banner;
+    private Border? _bannerCard;
 
     /// <summary>Show a message bar at the top of the terminals (updates).</summary>
     internal void ShowBanner(UpdateBanner banner)
     {
         if (_banner == null)
         {
-            _banner = new InfoBar
+            // On a card like the find bar's, so the terminal doesn't show
+            // through the bar's translucent background.
+            _banner = new InfoBar { IsClosable = true, BorderThickness = new Thickness(0) };
+            _bannerCard = Themed.Card();
+            _bannerCard.Child = _banner;
+            _bannerCard.VerticalAlignment = VerticalAlignment.Top;
+            _bannerCard.Margin = new Thickness(8);
+            _bannerCard.Shadow = new Microsoft.UI.Xaml.Media.ThemeShadow();
+            _bannerCard.Translation = new System.Numerics.Vector3(0, 0, 16);
+            Grid.SetRow(_bannerCard, 1);
+            Root.Children.Add(_bannerCard);
+            _banner.Closed += (_, _) =>
             {
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(8),
-                IsClosable = true,
+                _bannerCard.Visibility = Visibility.Collapsed;
+                FocusCurrentTerminal();
             };
-            Grid.SetRow(_banner, 1);
-            Root.Children.Add(_banner);
-            _banner.Closed += (_, _) => FocusCurrentTerminal();
         }
+        _bannerCard!.Visibility = Visibility.Visible;
         _banner.Title = banner.Title;
         _banner.Message = banner.Message;
         _banner.Severity = InfoBarSeverity.Informational;
