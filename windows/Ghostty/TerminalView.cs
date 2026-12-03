@@ -85,8 +85,9 @@ internal sealed unsafe partial class TerminalView : UserControl
         Content = root;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
-        // Hit-testing needs a background; the terminal paints over it.
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Black);
+        // Hit-testing needs a background. Transparent, so a translucent
+        // terminal (background-opacity) shows the window backdrop.
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         Loaded += OnLoaded;
         SizeChanged += (_, _) => UpdateSize();

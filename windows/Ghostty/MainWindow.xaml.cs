@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
         IsQuick = quick;
         Hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Title = "Ghostty";
+        SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Ghostty.ico"));
         if (quick)
         {
@@ -274,6 +275,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Re-apply config-driven styling after a config change.</summary>
     internal void ApplyStyle()
     {
+        SystemBackdrop = Backdrops.ForConfig(GhosttyRuntime.Config);
         foreach (var p in Panels) p.ApplyStyle();
     }
 
