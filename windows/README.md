@@ -46,10 +46,8 @@ Working:
   processes still running
 - Dragging a tab out of the tab strip into a new window, or onto another
   window's tabs, splits and running programs included
-
-Not yet:
-
-- The terminal inspector
+- The terminal inspector (Ctrl+Shift+I), drawn with Direct3D 11 below the
+  terminal, like the macOS app's
 
 
 ## Installing
