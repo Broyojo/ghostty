@@ -80,12 +80,12 @@ internal sealed unsafe class InspectorView : UserControl
         _inspector = 0;
     }
 
-    private double Scale => XamlRoot?.RasterizationScale ?? 1.0;
+    private double ContentScale => XamlRoot?.RasterizationScale ?? 1.0;
 
     private void UpdateSize()
     {
         if (_inspector == 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
-        double s = Scale;
+        double s = ContentScale;
         Native.ghostty_inspector_set_content_scale(_inspector, s, s);
         Native.ghostty_inspector_set_size(_inspector,
             (uint)Math.Max(1, Math.Round(ActualWidth * s)),
