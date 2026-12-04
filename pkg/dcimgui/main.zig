@@ -18,6 +18,13 @@ pub extern fn ImGui_ImplMetal_Shutdown() callconv(.c) void;
 pub extern fn ImGui_ImplMetal_NewFrame(render_pass_descriptor: *anyopaque) callconv(.c) void;
 pub extern fn ImGui_ImplMetal_RenderDrawData(draw_data: *c.ImDrawData, command_buffer: *anyopaque, command_encoder: *anyopaque) callconv(.c) void;
 
+// Direct3D 11 backend (the device and context are ID3D11Device and
+// ID3D11DeviceContext pointers)
+pub extern fn ImGui_ImplDX11_Init(device: *anyopaque, device_context: *anyopaque) callconv(.c) bool;
+pub extern fn ImGui_ImplDX11_Shutdown() callconv(.c) void;
+pub extern fn ImGui_ImplDX11_NewFrame() callconv(.c) void;
+pub extern fn ImGui_ImplDX11_RenderDrawData(draw_data: *c.ImDrawData) callconv(.c) void;
+
 // OSX
 pub extern fn ImGui_ImplOSX_Init(*anyopaque) callconv(.c) bool;
 pub extern fn ImGui_ImplOSX_Shutdown() callconv(.c) void;

@@ -189,7 +189,7 @@ fn releaseObjects(self: *Direct3D11) void {
 
 /// The GPU, or failing that WARP (Direct3D's software renderer), so that
 /// there's always something to draw with, even without a GPU driver.
-fn createDevice(device: *?*com.ID3D11Device, context: *?*com.ID3D11DeviceContext) !void {
+pub fn createDevice(device: *?*com.ID3D11Device, context: *?*com.ID3D11DeviceContext) !void {
     const levels = [_]u32{
         com.FEATURE_LEVEL_11_1,
         com.FEATURE_LEVEL_11_0,
@@ -224,7 +224,7 @@ fn createDevice(device: *?*com.ID3D11Device, context: *?*com.ID3D11DeviceContext
 
 /// A swap chain for composition, which the app attaches to a
 /// SwapChainPanel. Premultiplied alpha, so background-opacity works.
-fn createSwapChain(device: *com.ID3D11Device) !*com.IDXGISwapChain1 {
+pub fn createSwapChain(device: *com.ID3D11Device) !*com.IDXGISwapChain1 {
     var dxgi_device: ?*anyopaque = null;
     try com.check(com.IUnknown.queryInterface(device, &com.IID_IDXGIDevice, &dxgi_device), "QueryInterface(IDXGIDevice)");
     defer com.release(@as(?*com.IDXGIDevice, @ptrCast(dxgi_device)));

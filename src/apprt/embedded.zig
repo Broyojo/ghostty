@@ -1292,18 +1292,38 @@ pub const Inspector = struct {
     backend: ?Backend = null,
     content_scale: f64 = 1,
 
+    /// Where the Direct3D 11 backend draws (Windows).
+    d3d11_target: if (builtin.target.os.tag == .windows) ?D3D11Target else void =
+        if (builtin.target.os.tag == .windows) null else {},
+
     /// Our previous instant used to calculate delta time for animations.
     instant: ?std.Io.Timestamp = null,
 
+    const D3D11Target = @import("../renderer/d3d11/InspectorTarget.zig");
+
     const Backend = enum {
         metal,
+        d3d11,
 
         pub fn deinit(self: Backend) void {
             switch (self) {
                 .metal => if (builtin.target.os.tag.isDarwin()) cimgui.ImGui_ImplMetal_Shutdown(),
+                .d3d11 => if (builtin.target.os.tag == .windows) cimgui.ImGui_ImplDX11_Shutdown(),
             }
         }
     };
+
+    /// Shut down the rendering backend, if there is one.
+    fn deinitBackend(self: *Inspector) void {
+        if (self.backend) |v| {
+            v.deinit();
+            self.backend = null;
+        }
+        if (comptime builtin.target.os.tag == .windows) {
+            if (self.d3d11_target) |*t| t.deinit();
+            self.d3d11_target = null;
+        }
+    }
 
     pub fn init(surface: *Surface) !Inspector {
         const ig_ctx = cimgui.c.ImGui_CreateContext(null) orelse return error.OutOfMemory;
@@ -1327,7 +1347,7 @@ pub const Inspector = struct {
     pub fn deinit(self: *Inspector) void {
         self.surface.core_surface.deactivateInspector();
         cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
-        if (self.backend) |v| v.deinit();
+        self.deinitBackend();
         cimgui.c.ImGui_DestroyContext(self.ig_ctx);
     }
 
@@ -1340,11 +1360,7 @@ pub const Inspector = struct {
     pub fn initMetal(self: *Inspector, device: objc.Object) bool {
         defer device.msgSend(void, objc.sel("release"), .{});
         cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
-
-        if (self.backend) |v| {
-            v.deinit();
-            self.backend = null;
-        }
+        self.deinitBackend();
 
         if (!cimgui.ImGui_ImplMetal_Init(device.value)) {
             log.warn("failed to initialize metal backend", .{});
@@ -1401,6 +1417,59 @@ pub const Inspector = struct {
         );
     }
 
+    /// Initialize the inspector for the Direct3D 11 backend, which draws
+    /// into its own swap chain for composition. Returns the swap chain (an
+    /// IDXGISwapChain1) for the host to show, or null on failure.
+    pub fn initD3D11(self: *Inspector) ?*anyopaque {
+        if (comptime builtin.target.os.tag != .windows) return null;
+        cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
+        self.deinitBackend();
+
+        var target = D3D11Target.init() catch |err| {
+            log.warn("failed to create the inspector's Direct3D device err={}", .{err});
+            return null;
+        };
+        if (!cimgui.ImGui_ImplDX11_Init(target.device, target.context)) {
+            log.warn("failed to initialize the Direct3D 11 backend", .{});
+            target.deinit();
+            return null;
+        }
+        self.d3d11_target = target;
+        self.backend = .d3d11;
+        return target.swap_chain;
+    }
+
+    /// Draw a frame with the Direct3D 11 backend and present it.
+    pub fn renderD3D11(self: *Inspector) !void {
+        if (comptime builtin.target.os.tag != .windows) return;
+        if (self.backend != .d3d11) return;
+        const target = &(self.d3d11_target orelse return);
+        cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
+
+        const io: *cimgui.c.ImGuiIO = cimgui.c.ImGui_GetIO();
+        try target.begin(
+            @intFromFloat(@max(io.DisplaySize.x, 1)),
+            @intFromFloat(@max(io.DisplaySize.y, 1)),
+            self.content_scale,
+        );
+
+        // Like renderMetal: two frames, so that ImGui settles its state.
+        for (0..2) |_| {
+            cimgui.ImGui_ImplDX11_NewFrame();
+            try self.newFrame();
+            cimgui.c.ImGui_NewFrame();
+            render: {
+                const surface = &self.surface.core_surface;
+                const inspector = surface.inspector orelse break :render;
+                inspector.render(surface);
+            }
+            cimgui.c.ImGui_Render();
+        }
+
+        cimgui.ImGui_ImplDX11_RenderDrawData(cimgui.c.ImGui_GetDrawData());
+        try target.present();
+    }
+
     pub fn updateContentScale(self: *Inspector, x: f64, y: f64) void {
         _ = y;
         cimgui.c.ImGui_SetCurrentContext(self.ig_ctx);
@@ -1414,6 +1483,14 @@ pub const Inspector = struct {
         var style: cimgui.c.ImGuiStyle = undefined;
         cimgui.ext.ImGuiStyle_ImGuiStyle(&style);
         cimgui.c.ImGuiStyle_ScaleAllSizes(&style, @floatCast(x));
+
+        // The inspector's font is loaded for a 2x content scale (see
+        // Inspector.setup); on Windows, where 1x and fractional scales are
+        // common, scale it to the actual one.
+        if (comptime builtin.target.os.tag == .windows) {
+            style.FontScaleDpi = @floatCast(x / 2);
+        }
+
         const active_style = cimgui.c.ImGui_GetStyle();
         active_style.* = style;
     }
@@ -1747,6 +1824,9 @@ pub const CAPI = struct {
     comptime {
         if (builtin.target.os.tag.isDarwin()) {
             _ = Darwin;
+        }
+        if (builtin.target.os.tag == .windows) {
+            _ = Windows;
         }
     }
 
@@ -2675,10 +2755,31 @@ pub const CAPI = struct {
         }
 
         export fn ghostty_inspector_metal_shutdown(ptr: *Inspector) void {
-            if (ptr.backend) |v| {
-                v.deinit();
-                ptr.backend = null;
-            }
+            ptr.deinitBackend();
+        }
+    };
+
+    /// The inspector on Windows, drawn with Direct3D 11.
+    const Windows = struct {
+        /// Set up Direct3D 11 rendering for the inspector. Returns its swap
+        /// chain (an IDXGISwapChain1, owned by the inspector) to show in a
+        /// SwapChainPanel, or NULL on failure.
+        export fn ghostty_inspector_d3d11_init(ptr: *Inspector) ?*anyopaque {
+            return ptr.initD3D11();
+        }
+
+        /// Draw and present a frame, at the size and scale last given with
+        /// ghostty_inspector_set_size and ghostty_inspector_set_content_scale.
+        /// Call it on the thread that called ghostty_inspector_d3d11_init,
+        /// regularly while the inspector shows (it shows live data).
+        export fn ghostty_inspector_d3d11_render(ptr: *Inspector) void {
+            ptr.renderD3D11() catch |err| {
+                log.err("error rendering inspector err={}", .{err});
+            };
+        }
+
+        export fn ghostty_inspector_d3d11_shutdown(ptr: *Inspector) void {
+            ptr.deinitBackend();
         }
     };
 };

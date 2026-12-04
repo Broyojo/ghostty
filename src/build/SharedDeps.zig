@@ -614,6 +614,8 @@ pub fn add(
         // OpenGL3 backend should only be built on non-Apple targets.
         // Apple platforms use Metal (and macOS may also use the OSX backend).
         .@"backend-opengl3" = !target.result.os.tag.isDarwin(),
+        // Direct3D 11 renders the inspector on Windows.
+        .@"backend-dx11" = target.result.os.tag == .windows,
     })) |dep| {
         step.root_module.addImport("dcimgui", dep.module("dcimgui"));
         step.root_module.linkLibrary(dep.artifact("dcimgui"));
