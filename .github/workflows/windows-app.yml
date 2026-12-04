@@ -156,7 +156,11 @@ jobs:
         run: |
           notes="Unofficial Windows build of Ghostty from this fork; see windows/README.md. Not supported by the Ghostty project. Download GhosttyWindows-*-Setup.exe to install (it updates itself), or the Portable zip. The files aren't code-signed yet, so Windows SmartScreen will warn: choose More info, then Run anyway."
           if [[ "$GITHUB_REF" == refs/tags/windows-v* ]]; then
+            # 0.x versions are previews: mark them prereleases.
+            prerelease=()
+            [[ "$GITHUB_REF_NAME" == windows-v0.* ]] && prerelease=(--prerelease)
             gh release create "$GITHUB_REF_NAME" releases/* \
+              "${prerelease[@]}" \
               --title "Ghostty for Windows ${GITHUB_REF_NAME#windows-v}" \
               --notes "$notes"
           else
