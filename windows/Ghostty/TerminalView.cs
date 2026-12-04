@@ -305,6 +305,10 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
 
         _scale = XamlRoot?.RasterizationScale ?? 1.0;
 
+        // Pick up variables changed since we started (an installer added
+        // itself to PATH, say), as the new terminal's environment comes from ours.
+        EnvironmentRefresh.Apply();
+
         _self = GCHandle.Alloc(this, GCHandleType.Normal);
         var config = _inheritFrom != 0
             ? Native.ghostty_surface_inherited_config(_inheritFrom, _context)
