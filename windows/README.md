@@ -44,10 +44,11 @@ Working:
 - Undo closing a terminal, tab or window (Ctrl+Shift+Z, redo with
   Ctrl+Shift+Y) for `undo-timeout` (5 seconds): it comes back with its
   processes still running
+- Dragging a tab out of the tab strip into a new window, or onto another
+  window's tabs, splits and running programs included
 
 Not yet:
 
-- Dragging tabs out into a new window or between windows
 - The terminal inspector
 
 
