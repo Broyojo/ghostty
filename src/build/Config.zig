@@ -347,6 +347,10 @@ pub fn init(b: *std.Build, versions: Versions) !Config {
             // Tip releases behave just like any other pre-release so we skip.
             if (std.mem.eql(u8, tag, "tip")) continue;
 
+            // The Windows fork's own releases (windows-vX.Y.Z, windows-tip)
+            // version the Windows app, not Ghostty.
+            if (std.mem.startsWith(u8, tag, "windows-")) continue;
+
             const expected = b.fmt("v{d}.{d}.{d}", .{
                 app_version.major,
                 app_version.minor,
