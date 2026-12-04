@@ -233,12 +233,31 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     // -----------------------------------------------------------------------
     // Lifecycle
 
+    private XamlRoot? _root;
+
+    /// <summary>Follow the window we're in (its scale), including after moving to another.</summary>
+    private void TrackXamlRoot()
+    {
+        if (ReferenceEquals(_root, XamlRoot)) return;
+        if (_root != null) _root.Changed -= OnXamlRootChanged;
+        _root = XamlRoot;
+        if (_root != null) _root.Changed += OnXamlRootChanged;
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateSize();
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (Surface != 0 || Window == null) return;
+        TrackXamlRoot();
+        if (Surface != 0)
+        {
+            // Back in the tree: a tab moved to another window, or undo.
+            UpdateSize();
+            return;
+        }
+        if (Window == null) return;
 
         _scale = XamlRoot?.RasterizationScale ?? 1.0;
-        XamlRoot!.Changed += (_, _) => UpdateSize();
 
         _self = GCHandle.Alloc(this, GCHandleType.Normal);
         var config = _inheritFrom != 0

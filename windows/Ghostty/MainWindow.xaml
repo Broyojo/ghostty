@@ -20,7 +20,6 @@
             Grid.Row="0"
             TabWidthMode="Equal"
             CanReorderTabs="True"
-            CanDragTabs="False"
             IsAddTabButtonVisible="True"
             AddTabButtonClick="OnAddTabClick"
             TabCloseRequested="OnTabCloseRequested"

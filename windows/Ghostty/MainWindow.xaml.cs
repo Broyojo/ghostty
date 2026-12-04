@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(_palette, 1);
         Root.Children.Add(_palette);
         AppWindow.Closing += OnClosing;
+        SetUpTabDragging();
         ShellMenuButton.Click += (_, _) => ShowShellMenu();
         Activated += OnActivated;
         // Minimized or hidden windows' terminals stop rendering, like the
