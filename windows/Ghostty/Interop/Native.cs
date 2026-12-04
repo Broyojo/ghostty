@@ -441,6 +441,22 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern SurfaceConfig ghostty_surface_inherited_config(nint surface, SurfaceContext context);
     [DllImport(Lib)] public static extern byte ghostty_surface_needs_confirm_quit(nint surface);
     [DllImport(Lib)] public static extern byte ghostty_surface_process_exited(nint surface);
+    [DllImport(Lib)] public static extern byte ghostty_surface_key_is_binding(nint surface, InputKey key, nint flags);
+
+    // Terminal inspector
+    [DllImport(Lib)] public static extern nint ghostty_surface_inspector(nint surface);
+    [DllImport(Lib)] public static extern void ghostty_inspector_free(nint surface);
+    [DllImport(Lib)] public static extern void ghostty_inspector_set_focus(nint inspector, byte focused);
+    [DllImport(Lib)] public static extern void ghostty_inspector_set_content_scale(nint inspector, double x, double y);
+    [DllImport(Lib)] public static extern void ghostty_inspector_set_size(nint inspector, uint width, uint height);
+    [DllImport(Lib)] public static extern void ghostty_inspector_mouse_button(nint inspector, MouseState state, MouseButton button, Mods mods);
+    [DllImport(Lib)] public static extern void ghostty_inspector_mouse_pos(nint inspector, double x, double y);
+    [DllImport(Lib)] public static extern void ghostty_inspector_mouse_scroll(nint inspector, double x, double y, int scrollMods);
+    [DllImport(Lib)] public static extern void ghostty_inspector_key(nint inspector, InputAction action, int key, Mods mods);
+    [DllImport(Lib)] public static extern void ghostty_inspector_text(nint inspector, byte* text);
+    [DllImport(Lib)] public static extern nint ghostty_inspector_d3d11_init(nint inspector);
+    [DllImport(Lib)] public static extern void ghostty_inspector_d3d11_render(nint inspector);
+    [DllImport(Lib)] public static extern void ghostty_inspector_d3d11_shutdown(nint inspector);
     [DllImport(Lib)] public static extern void ghostty_surface_request_close(nint surface);
     [DllImport(Lib)] public static extern void ghostty_surface_set_size(nint surface, uint width, uint height);
     [DllImport(Lib)] public static extern void ghostty_surface_set_content_scale(nint surface, double x, double y);

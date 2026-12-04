@@ -410,6 +410,21 @@ internal static unsafe partial class GhosttyRuntime
                 if (view != null) view.Pwd = Native.Utf8(action.Ptr0);
                 return view != null;
 
+            case ActionTag.Inspector:
+                // ghostty_action_inspector_e: toggle, show, hide.
+                if (view == null) return false;
+                view.SetInspectorVisible(action.Int0 switch
+                {
+                    1 => true,
+                    2 => false,
+                    _ => !view.InspectorVisible,
+                });
+                return true;
+
+            case ActionTag.RenderInspector:
+                // The inspector redraws on its own timer while shown.
+                return true;
+
             case ActionTag.Scrollbar:
                 // ghostty_action_scrollbar_s: total, offset, len (u64s).
                 view?.SetScrollbar((ulong)action.Nint8, (ulong)action.Size16, (ulong)action.Size2);

@@ -76,6 +76,48 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     private SwapChainPanel? _panel;
     private GCHandle _self;
     private readonly nint _inheritFrom;
+
+    /// <summary>The terminal's area: all of us, or the top half with the inspector shown.</summary>
+    private readonly Grid _area = new();
+    private readonly Grid _outer = new();
+    private InspectorView? _inspectorView;
+
+    public bool InspectorVisible => _inspectorView != null;
+
+    /// <summary>Show or hide the terminal inspector below the terminal, like the macOS app.</summary>
+    public void SetInspectorVisible(bool visible)
+    {
+        if (visible == InspectorVisible || Surface == 0) return;
+        if (visible)
+        {
+            _outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            _outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var inspector = new InspectorView(this);
+            Grid.SetRow(inspector, 1);
+            _outer.Children.Add(inspector);
+            _inspectorView = inspector;
+            inspector.Loaded += (_, _) => inspector.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            var inspector = _inspectorView!;
+            _inspectorView = null;
+            inspector.Close();
+            _outer.Children.Remove(inspector);
+            _outer.RowDefinitions.Clear();
+            Focus(FocusState.Programmatic);
+        }
+    }
+
+    private bool IsInInspector(object? source)
+    {
+        for (var o = source as DependencyObject; o != null; o = VisualTreeHelper.GetParent(o))
+        {
+            if (ReferenceEquals(o, _inspectorView)) return true;
+            if (ReferenceEquals(o, this)) return false;
+        }
+        return false;
+    }
     private readonly SurfaceContext _context;
     private double _scale = 1.0;
     private char _pendingHighSurrogate;
@@ -143,7 +185,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     Win32.RECT ITsfTarget.ViewRect()
     {
         var origin = TransformToVisual(null).TransformPoint(default);
-        return ScreenRect(origin.X, origin.Y, ActualWidth, ActualHeight);
+        return ScreenRect(origin.X, origin.Y, _area.ActualWidth, _area.ActualHeight);
     }
 
     /// <summary>A rectangle in DIPs from the window's content origin, in screen pixels.</summary>
@@ -166,7 +208,8 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     {
         _inheritFrom = inheritFrom;
         _context = context;
-        var root = new Grid();
+        var root = _area;
+        _outer.Children.Add(_area);
         root.Children.Add(_image);
         root.Children.Add(_dim);
         _scroller = new TerminalScroller(this);
@@ -183,7 +226,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         root.Children.Add(_link);
         _search = new SearchBar(this);
         root.Children.Add(_search);
-        Content = root;
+        Content = _outer;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
         // Hit-testing needs a background. Transparent, so a translucent
@@ -191,9 +234,11 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         Loaded += OnLoaded;
-        SizeChanged += (_, _) => UpdateSize();
+        _area.SizeChanged += (_, _) => UpdateSize();
         GotFocus += (_, e) =>
         {
+            // The inspector inside us has its own focus.
+            if (_inspectorView != null && !ForTerminal(e) && IsInInspector(e.OriginalSource)) return;
             SetBell(false);
             if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 1);
             // Not when the focus is in the search bar: that's a text box
@@ -202,6 +247,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
         };
         LostFocus += (_, e) =>
         {
+            if (_inspectorView != null && IsInInspector(e.OriginalSource)) return;
             Tsf.Unfocus(this);
             if (Surface != 0) Native.ghostty_surface_set_focus(Surface, 0);
         };
@@ -304,6 +350,8 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     public void Close()
     {
         if (Surface == 0) return;
+        // The inspector belongs to the surface: free it first.
+        _inspectorView?.Close();
         Native.ghostty_surface_free(Surface);
         Surface = 0;
         if (_self.IsAllocated) _self.Free();
@@ -367,10 +415,10 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     private void UpdateSize()
     {
         // Collapsed (background tab) views measure 0x0; keep their last size.
-        if (Surface == 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
+        if (Surface == 0 || _area.ActualWidth <= 0 || _area.ActualHeight <= 0) return;
         _scale = XamlRoot?.RasterizationScale ?? _scale;
-        uint w = (uint)Math.Max(1, Math.Round(ActualWidth * _scale));
-        uint h = (uint)Math.Max(1, Math.Round(ActualHeight * _scale));
+        uint w = (uint)Math.Max(1, Math.Round(_area.ActualWidth * _scale));
+        uint h = (uint)Math.Max(1, Math.Round(_area.ActualHeight * _scale));
         Native.ghostty_surface_set_content_scale(Surface, _scale, _scale);
         Native.ghostty_surface_set_size(Surface, w, h);
     }
@@ -388,12 +436,17 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
             // Hit-testable: it's what the mouse lands on (see ForTerminal).
             // Transparent until the first frame, like the image it replaces.
             _panel = new SwapChainPanel();
-            ((Grid)Content).Children.Insert(0, _panel);
+            _area.Children.Insert(0, _panel);
             _image.Visibility = Visibility.Collapsed;
         }
         _swapChain = swapChain;
+        SetSwapChain(_panel, swapChain);
+    }
 
-        nint unknown = WinRT.MarshalInspectable<SwapChainPanel>.FromManaged(_panel);
+    /// <summary>Show a swap chain in a SwapChainPanel (ISwapChainPanelNative::SetSwapChain).</summary>
+    internal static void SetSwapChain(SwapChainPanel panel, nint swapChain)
+    {
+        nint unknown = WinRT.MarshalInspectable<SwapChainPanel>.FromManaged(panel);
         try
         {
             Guid iid = new("63aad0b8-7c24-40ff-85a8-640d944cc325"); // ISwapChainPanelNative
@@ -544,7 +597,7 @@ internal sealed unsafe partial class TerminalView : UserControl, ITsfTarget
     // -----------------------------------------------------------------------
     // Keyboard
 
-    private static Mods CurrentMods()
+    internal static Mods CurrentMods()
     {
         var m = Mods.None;
         if (Win32.IsDown(Win32.VK_SHIFT)) m |= Mods.Shift;
